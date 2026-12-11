@@ -400,7 +400,7 @@ class DevSession:
 
     async def _create_tracked(self, name: str, resource: str, payload: Dict) -> Dict:
         """create an endpoint, recording it even if the session is
-        cancelled mid-request, so teardown deletes it."""
+        canceled mid-request, so teardown deletes it."""
         create = asyncio.ensure_future(self.api.save_endpoint(payload))
         try:
             return await asyncio.shield(create)
@@ -411,7 +411,7 @@ class DevSession:
     async def _record_late_create(
         self, create: "asyncio.Future[Dict]", name: str, resource: str
     ) -> None:
-        """wait for a create the session was cancelled during, and record
+        """wait for a create the session was canceled during, and record
         the endpoint it made."""
         try:
             result = await create

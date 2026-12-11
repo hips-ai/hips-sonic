@@ -10,3 +10,5 @@ The files under hips_sonic/ that come from that SDK were changed: they talk
 to HIPS's API and hosts, carry HIPS's name, links, update command and user
 agent, run every worker on a GPU, and leave out the parts HIPS does not
 offer.
+
+Runpod Flash is Runpod's product. HIPS is not affiliated with Runpod.

@@ -77,7 +77,7 @@ class StreamInvoker:
             # a consumer that stops early (break, exception, close()) would
             # otherwise leave the async generator suspended on the background
             # loop, so its finally blocks and open connections never release.
-            # skip when an advance raised: the bridge already cancelled it and
+            # skip when an advance raised: the bridge already canceled it and
             # its cleanup may still be running, so a concurrent aclose() would
             # fail and replace the original exception. skip after exhaustion
             # too: there is nothing left to close.
