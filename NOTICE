@@ -11,4 +11,4 @@ to HIPS's API and hosts, carry HIPS's name, links, update command and user
 agent, run every worker on a GPU, and leave out the parts HIPS does not
 offer.
 
-Runpod Flash is Runpod's product. HIPS is not affiliated with Runpod.
+HIPS Sonic is an independent project of HIPS. It is not affiliated with, endorsed by or sponsored by Runpod. Runpod and Flash are trademarks of their owners.

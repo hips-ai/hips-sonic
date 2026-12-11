@@ -11,9 +11,7 @@ by changing one import line.
 import hips_sonic as runpod
 ```
 
-<!-- PENDING: the next line's wording awaits the company's approval. Remove
-this comment once it is approved, before the repository is published. -->
-Runpod Flash is Runpod's product. HIPS is not affiliated with Runpod.
+HIPS Sonic is an independent project of HIPS. It is not affiliated with, endorsed by or sponsored by Runpod. Runpod and Flash are trademarks of their owners.
 
 ## Install
 
