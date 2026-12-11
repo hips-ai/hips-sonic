@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hips-sonic"
+version = "0.1.0"
+description = "Run Python functions and classes on HIPS's serverless GPUs."
+readme = { file = "README.md", content-type = "text/markdown" }
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "HIPS", email = "engineering@hips.com" }]
+keywords = ["hips", "gpu", "serverless", "sdk", "inference"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+dependencies = [
+    "aiohttp>=3.14.5",
+    "click>=8.5.1",
+    "pathspec>=1.1.1",
+    "requests>=2.34.2",
+    "rich>=15.0.0",
+    "tomli>=2.5.0",
+    "tomlkit>=0.15.2",
+    "yarl>=1.20",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8.4",
+    "pytest-asyncio>=1.2",
+    "responses>=0.25.8",
+]
+lint = ["ruff>=0.14"]
+
+[project.scripts]
+hips-sonic = "hips_sonic.cli.main:run"
+
+[project.urls]
+Homepage = "https://hips.com"
+Documentation = "https://hips.com/docs"
+Repository = "https://github.com/hips-ai/hips-sonic"
+
+[tool.setuptools.packages.find]
+include = ["hips_sonic*"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

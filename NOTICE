@@ -1,0 +1,12 @@
+HIPS Sonic
+Copyright (c) 2026 Hyperscale Inference Processing Systems OÜ
+
+HIPS Sonic is a fork of the app part of the Runpod Python SDK, `runpod`
+version 2.4.1 (https://github.com/runpod/runpod-python), Copyright (c) 2025
+Runpod, used under the MIT License. Runpod's copyright and permission notice
+is kept in LICENSE and applies to every copy of this software.
+
+The files under hips_sonic/ that come from that SDK were changed: they talk
+to HIPS's API and hosts, carry HIPS's name, links, update command and user
+agent, run every worker on a GPU, and leave out the parts HIPS does not
+offer.
