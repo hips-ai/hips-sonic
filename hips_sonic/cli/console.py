@@ -170,11 +170,11 @@ def request_started(name: str, label: str = "") -> None:
 
 
 def request_completed(name: str, elapsed_s: float) -> None:
-    console.print(f"[ok]✓[/ok] {_padded(name)} [dim]{elapsed_s:.1f}s[/dim]")
+    console.print(f"[ok]✓[/ok] {_padded(name)} [dim]{_fmt_elapsed(elapsed_s)}[/dim]")
 
 
 def request_failed(name: str, elapsed_s: float, err: Optional[str] = None) -> None:
-    console.print(f"[err]✗[/err] {_padded(name)} [dim]{elapsed_s:.1f}s[/dim]")
+    console.print(f"[err]✗[/err] {_padded(name)} [dim]{_fmt_elapsed(elapsed_s)}[/dim]")
     if err:
         console.print(f"         [err dim]{err}[/err dim]")
 
@@ -558,8 +558,9 @@ class Timer:
 
 
 def _fmt_elapsed(elapsed: float) -> str:
+    """a duration as the command line prints it, never 0."""
     if elapsed < 1:
-        return f"{elapsed * 1000:.0f}ms"
+        return f"{max(elapsed * 1000, 0.01):.2f}ms"
     if elapsed < 120:
         return f"{elapsed:.1f}s"
     return f"{int(elapsed // 60)}m{int(elapsed % 60):02d}s"
