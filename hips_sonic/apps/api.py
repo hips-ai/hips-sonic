@@ -37,6 +37,7 @@ _REST_ENDPOINT_FIELDS = {
     "instanceIds",
     "gpuIds",
     "gpuCount",
+    "gpuPriority",
     "minCudaVersion",
     "allowedCudaVersions",
     "networkVolumeIds",
@@ -80,6 +81,7 @@ def _rest_endpoint_input(endpoint: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "instanceIds",
         "gpuIds",
         "gpuCount",
+        "gpuPriority",
         "minCudaVersion",
         "allowedCudaVersions",
         "networkVolumeIds",
@@ -155,6 +157,8 @@ def _rest_endpoint_input(endpoint: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 if key == "allowedCudaVersions"
                 else endpoint[key]
             )
+    if "gpuPriority" in endpoint:
+        gpu["priority"] = endpoint["gpuPriority"]
     if gpu:
         body["gpu"] = gpu
     workers = {

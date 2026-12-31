@@ -18,7 +18,7 @@ from .errors import (
     NotOffered,
 )
 from .datacenter import datacenter_id
-from .gpu import GpuGroup, GpuLike, GpuType
+from .gpu import GPU_PRIORITIES, GpuGroup, GpuLike, GpuType
 from .volume import Volume, normalize_mounts, validate_mounts
 
 log = logging.getLogger(__name__)
@@ -184,6 +184,7 @@ class ResourceSpec:
     gpu: Optional[Union[GpuLike, List[GpuLike]]] = None
     cpu: Optional[Union[str, List[str]]] = None
     gpu_count: int = 1
+    gpu_priority: Optional[str] = None
     workers: Union[int, Tuple[int, int], None] = DEFAULT_WORKERS
     idle_timeout: int = 60
     dependencies: Optional[List[str]] = None
@@ -234,6 +235,11 @@ class ResourceSpec:
         if self.gpu_count < 1:
             raise InvalidResourceError(
                 f"resource '{self.name}': gpu_count must be >= 1"
+            )
+        if self.gpu_priority not in (None, *GPU_PRIORITIES):
+            raise InvalidResourceError(
+                f"resource '{self.name}': gpu_priority is 'listed', 'fastest' "
+                "or 'cheapest'"
             )
         if self.max_concurrency < 1:
             raise InvalidResourceError(
@@ -313,6 +319,8 @@ class ResourceSpec:
         }
         if self.gpu is not None:
             data["gpus"] = self.gpu
+        if self.gpu_priority:
+            data["gpuPriority"] = self.gpu_priority
         if self.cpu is not None:
             data["instanceIds"] = self.cpu
         if self.dependencies:

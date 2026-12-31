@@ -65,7 +65,9 @@ GPU_SETTINGS = {
     "minCudaVersion",
     "allowedCudaVersions",
     "excludedTypes",
+    "priority",
 }
+GPU_PRIORITIES = ("listed", "fastest", "cheapest")
 WORKER_SETTINGS = {"min", "max", "idleTimeout", "initTimeout"}
 # the worker env names HIPS sets itself, refused in a deployment's env
 INJECTED_ENV = {
@@ -414,9 +416,11 @@ class HipsStandIn:
             )
         pools = gpu.get("pools")
         if pools is not None:
-            if not pools or len(pools) > 3 or len(set(pools)) != len(pools):
+            if not pools or len(pools) > 128:
+                errors.append("gpu.pools: gpu.pools has 1 to 128 strings.")
+            elif len(set(pools)) != len(pools):
                 errors.append(
-                    "gpu.pools: gpu.pools names one to three distinct GPU groups."
+                    "gpu.pools: gpu.pools entries are distinct and in priority order."
                 )
             else:
                 offered = {g["pool"] for g in self.gpus if g.get("secure")}
@@ -425,6 +429,10 @@ class HipsStandIn:
                         return [
                             f"gpu.pools: No Certified machine holds a GPU of {pool}."
                         ], "gpu_pool_not_offered"
+        if gpu.get("priority") not in (None, *GPU_PRIORITIES):
+            errors.append(
+                'gpu.priority: gpu.priority is "listed", "fastest", or "cheapest".'
+            )
         if gpu.get("minCudaVersion") is not None and not CUDA.match(
             str(gpu["minCudaVersion"])
         ):
@@ -524,7 +532,7 @@ class HipsStandIn:
             "ports": body.get("ports") or [],
             "disk": body.get("disk", 5),
             "workerType": "GPU",
-            "gpu": body.get("gpu") or {},
+            "gpu": {"priority": "listed", **(body.get("gpu") or {})},
             "workers": {"min": 0, "max": 3, **(body.get("workers") or {})},
             "timeout": body.get("timeout") or 600000,
             "scaling": body.get("scaling") or {"type": "QUEUE_DELAY", "queueDelay": 4},

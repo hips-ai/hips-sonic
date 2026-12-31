@@ -97,7 +97,7 @@ def _lb_url(endpoint: Dict) -> Optional[str]:
 # property, so changing it recreates all workers server-side
 GENERATION_ENV = "RUNPOD_DEV_GENERATION"
 # sent with every update: clears what an earlier spec set and this one lacks
-_CLEARED = {"locations": "", "flashBootType": "OFF"}
+_CLEARED = {"locations": "", "flashBootType": "OFF", "gpuPriority": "listed"}
 # the container disk HIPS gives an endpoint created with none
 DEFAULT_DISK_GB = 5
 
@@ -207,6 +207,8 @@ def _endpoint_input(
 
     payload["gpuIds"] = gpu_ids_value(spec.gpu, pool_members=pool_members)
     payload["gpuCount"] = spec.gpu_count
+    if spec.gpu_priority:
+        payload["gpuPriority"] = spec.gpu_priority
     payload["minCudaVersion"] = spec.effective_min_cuda_version
     return payload
 

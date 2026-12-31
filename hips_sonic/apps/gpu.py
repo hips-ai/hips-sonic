@@ -346,8 +346,10 @@ def _device_pool(value: str) -> Optional[str]:
     return pool.value if pool is not None else None
 
 
-# HIPS takes at most three GPU groups per endpoint
-MAX_GPU_GROUPS = 3
+# HIPS takes at most 128 GPU groups per endpoint
+MAX_GPU_GROUPS = 128
+# how HIPS picks among an endpoint's GPU groups; with none set it is "listed"
+GPU_PRIORITIES = ("listed", "fastest", "cheapest")
 
 
 def needs_gpu_catalog(gpu: Optional[List[str]]) -> bool:
@@ -360,8 +362,8 @@ def gpu_ids_value(
 ) -> str:
     """the gpuIds string for an endpoint payload: HIPS GPU group ids.
 
-    "any gpu" (no selection, or the ANY sentinel) is the groups the live
-    catalog shows a Certified machine holding, at most three. device names
+    "any gpu" (no selection, or the ANY sentinel) is every group the live
+    catalog shows a Certified machine holding, sorted by name. device names
     map to their group, since HIPS selects by group; group ids and other
     strings pass through for HIPS to accept or refuse with its reason.
 
@@ -389,7 +391,7 @@ def gpu_ids_value(
             groups.append(group)
     if len(groups) > MAX_GPU_GROUPS:
         raise InvalidResourceError(
-            f"gpu selects {len(groups)} GPU groups ({', '.join(groups)}); "
+            f"gpu selects {len(groups)} GPU groups; "
             f"HIPS takes at most {MAX_GPU_GROUPS} per endpoint"
         )
     return ",".join(groups)

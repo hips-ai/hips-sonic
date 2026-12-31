@@ -90,6 +90,7 @@ class App:
         gpu: Optional[Union[GpuLike, List[GpuLike]]] = None,
         cpu: Optional[Union[str, List[str]]] = None,
         gpu_count: int = 1,
+        gpu_priority: Optional[str] = None,
         workers: Union[int, Tuple[int, int], None] = None,
         idle_timeout: int = 60,
         dependencies: Optional[List[str]] = None,
@@ -113,6 +114,8 @@ class App:
 
         gpu resources default to min_cuda_version="12.8", including custom
         images. set an explicit version to select a different host cuda floor.
+        gpu_priority= is how HIPS picks among the gpu= groups: "listed" (the
+        default), "fastest" or "cheapest".
         cpu= is refused: HIPS runs every serverless worker on a GPU.
         """
         if cpu is not None:
@@ -125,6 +128,7 @@ class App:
                 gpu=gpu,
                 cpu=cpu,
                 gpu_count=gpu_count,
+                gpu_priority=gpu_priority,
                 workers=workers,
                 idle_timeout=idle_timeout,
                 dependencies=dependencies,
@@ -165,6 +169,7 @@ class App:
         gpu: Optional[Union[GpuLike, List[GpuLike]]] = None,
         cpu: Optional[Union[str, List[str]]] = None,
         gpu_count: int = 1,
+        gpu_priority: Optional[str] = None,
         workers: Union[int, Tuple[int, int], None] = None,
         idle_timeout: int = 60,
         dependencies: Optional[List[str]] = None,
@@ -187,6 +192,8 @@ class App:
 
         gpu resources default to min_cuda_version="12.8", including custom
         images. set an explicit version to select a different host cuda floor.
+        gpu_priority= is how HIPS picks among the gpu= groups: "listed" (the
+        default), "fastest" or "cheapest".
 
         decorate a class with route markers for the native experience, or
         a zero-argument function returning an asgi app to serve an
@@ -228,6 +235,7 @@ class App:
                 gpu=gpu,
                 cpu=cpu,
                 gpu_count=gpu_count,
+                gpu_priority=gpu_priority,
                 workers=workers,
                 idle_timeout=idle_timeout,
                 dependencies=dependencies,
