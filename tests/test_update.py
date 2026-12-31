@@ -3,7 +3,6 @@
 from importlib import metadata
 from pathlib import Path
 
-import pytest
 from click.testing import CliRunner
 
 from hips_sonic.cli import update
@@ -67,9 +66,6 @@ def test_the_background_check_leaves_pypi_alone(monkeypatch, tmp_path: Path):
     assert not (tmp_path / "update_check.json").exists()
 
 
-def test_the_readme_install_is_the_address_update_names():
+def test_the_readme_installs_the_package_update_asks_pypi_about():
     readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
-    if "Not on PyPI yet" not in readme:
-        pytest.skip("published")
-    assert f"pip install {update.GITHUB_URL}" in readme
-    assert "pip install hips-sonic" not in readme
+    assert f"pip install {update.PACKAGE}\n" in readme
