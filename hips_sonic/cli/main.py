@@ -55,16 +55,23 @@ def update(version_opt):
     """Update hips-sonic to the latest (or a given) version."""
     from hips_sonic.cli import console as ui
     from hips_sonic.cli.update import (
+        GITHUB_URL,
         PACKAGE,
         compare_versions,
         current_version,
         fetch_pypi_metadata,
+        from_index,
         parse_version,
         run_install,
     )
 
     current = current_version()
     ui.console.print(f"current version: [white]{current}[/white]")
+    if not from_index():
+        _fail(
+            "this copy did not come from PyPI. Update it with:\n"
+            f"  pip install --upgrade --force-reinstall {GITHUB_URL}"
+        )
 
     with ui.console.status("[dim]checking pypi ...[/dim]"):
         try:

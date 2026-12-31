@@ -15,12 +15,13 @@ HIPS Sonic is an independent project of HIPS. It is not affiliated with, endorse
 
 ## Install
 
+Not on PyPI yet. Install it from this repository:
+
 ```sh
-pip install hips-sonic
+pip install git+https://github.com/hips-ai/hips-sonic.git
 ```
 
-HIPS Sonic needs Python 3.11 or later. Each release on PyPI lists the SHA-256
-of its files, and pip checks them when you install with `--require-hashes`.
+HIPS Sonic needs Python 3.11 or later.
 
 ## Sign in
 

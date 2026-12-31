@@ -1,5 +1,8 @@
 """self-update for the hips-sonic cli and a passive new-version notice.
 
+both ask pypi only about a copy that pip installed from a package index.
+a copy installed from a url or a folder never does.
+
 `hips-sonic update` installs the latest (or a pinned) hips-sonic release
 from pypi using uv when available, pip otherwise. every other command
 starts a daemon thread that checks pypi at most once per day (cached under
@@ -20,11 +23,13 @@ import threading
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from importlib import metadata
 from pathlib import Path
 from typing import Optional, Set, Tuple
 
 PACKAGE = "hips-sonic"
 PYPI_URL = f"https://pypi.org/pypi/{PACKAGE}/json"
+GITHUB_URL = "git+https://github.com/hips-ai/hips-sonic.git"
 INSTALL_TIMEOUT_SECONDS = 120
 CACHE_PATH = Path.home() / ".hips" / "sonic" / "update_check.json"
 CHECK_INTERVAL_HOURS = 24
@@ -42,6 +47,18 @@ def current_version() -> str:
         return __version__
     except Exception:  # noqa: BLE001 - version must never break the cli
         return "unknown"
+
+
+def from_index() -> bool:
+    """whether this copy was installed from a package index.
+
+    pip and uv leave direct_url.json (PEP 610) beside a copy installed from
+    a url or a folder, and nothing beside one from an index.
+    """
+    try:
+        return metadata.distribution(PACKAGE).read_text("direct_url.json") is None
+    except metadata.PackageNotFoundError:
+        return False
 
 
 def parse_version(version: str) -> Tuple[int, ...]:
@@ -166,7 +183,7 @@ def _run_check() -> None:
     global _newer_version  # noqa: PLW0603
     try:
         current = current_version()
-        if current == "unknown":
+        if current == "unknown" or not from_index():
             return
 
         cache = _read_cache()
