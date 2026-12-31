@@ -351,9 +351,9 @@ class AppsApiClient:
     async def verify_api_key(self, api_key: str) -> bool:
         """true when api_key reaches the serverless api; transport failures raise.
 
-        401 and 403 read as a key that will not work here; any other refusal
-        (serverless not switched on for the workspace, for one) is raised
-        with HIPS's own words.
+        401 reads as a key that will not work here; any other refusal (403
+        for a key without this access, for one) is raised with HIPS's own
+        words.
         """
         try:
             await run_rest_request_async(
@@ -365,8 +365,4 @@ class AppsApiClient:
             )
         except AuthenticationError:
             return False
-        except QueryError as exc:
-            if exc.status_code == 403:
-                return False
-            raise
         return True

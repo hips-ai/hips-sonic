@@ -430,6 +430,8 @@ def login(no_open, api_key_opt, profile):
     set HIPS_API_KEY instead of signing in. Command arguments can appear
     in shell history and process listings.
     """
+    from rich.markup import escape
+
     from hips_sonic.apps.auth import LoginError, browser_login
     from hips_sonic.cli import console as ui
     from hips_sonic.cli.config import CREDENTIAL_FILE_SHOWN, set_credentials
@@ -464,7 +466,7 @@ def login(no_open, api_key_opt, profile):
         )
 
     def _rejected(reason: str) -> None:
-        ui.console.print(f" [dim]{reason}, try again[/dim]")
+        ui.console.print(f" [dim]{escape(reason)}, try again[/dim]")
 
     try:
         api_key = asyncio.run(

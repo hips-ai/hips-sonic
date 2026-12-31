@@ -32,6 +32,8 @@ hips-sonic login
 This opens the HIPS Console's API key page and stores the key you paste in
 `~/.hips/sonic/config.toml`. You can also set `HIPS_API_KEY`.
 
+The key needs Full access, not "Inference only".
+
 ## A first function
 
 ```python

@@ -10,11 +10,13 @@ from typing import Callable, Optional
 
 from hips_sonic._hosts import console_url
 
+from ..error import QueryError
 from .api import AppsApiClient
 from .errors import AppError
 
 MAX_KEY_ATTEMPTS = 3
 KEYS_PATH = "/keys"
+FULL_ACCESS_NEEDED = 'login needs a key with Full access, not "Inference only"'
 
 
 class LoginError(AppError):
@@ -38,12 +40,17 @@ async def browser_login(
     on_url(api_keys_url())
     for attempt in range(1, MAX_KEY_ATTEMPTS + 1):
         key = (await asyncio.to_thread(prompt_key)).strip()
-        if not key:
-            reason = "no key entered"
-        elif await api.verify_api_key(key):
-            return key
-        else:
-            reason = "HIPS did not accept that key"
+        reason = "no key entered"
+        if key:
+            try:
+                if await api.verify_api_key(key):
+                    return key
+                reason = "HIPS did not accept that key"
+            except QueryError as exc:
+                if exc.status_code != 403:
+                    raise
+                said = str(exc).rstrip(".")
+                reason = f"{said}. {FULL_ACCESS_NEEDED}"
         if attempt < MAX_KEY_ATTEMPTS:
             on_rejected(reason)
     raise LoginError(
