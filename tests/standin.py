@@ -187,6 +187,7 @@ class HipsStandIn:
     calls: List[Call] = field(default_factory=list)
     endpoints: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     secrets: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    registries: List[Dict[str, Any]] = field(default_factory=list)
     volumes: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     jobs: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     lb_hosts: Dict[str, str] = field(default_factory=dict)
@@ -363,7 +364,12 @@ class HipsStandIn:
         if p == "/v1/registry-credentials" and m == "GET":
             return (
                 200,
-                {"object": "list", "items": [], "has_more": False, "next_cursor": None},
+                {
+                    "object": "list",
+                    "items": self.registries,
+                    "has_more": False,
+                    "next_cursor": None,
+                },
                 APPLICATION_JSON,
             )
         if p.startswith("/v2/"):

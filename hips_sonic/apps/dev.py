@@ -108,7 +108,12 @@ def _update_input(payload: Dict) -> Dict:
     only what the body holds is changed, so what this spec leaves unset is
     sent as its default.
     """
-    template = {"containerDiskInGb": DEFAULT_DISK_GB, **payload["template"]}
+    template = {
+        "containerDiskInGb": DEFAULT_DISK_GB,
+        # null clears a registry credential
+        "containerRegistryAuthId": None,
+        **payload["template"],
+    }
     return {**_CLEARED, **payload, "template": template}
 
 

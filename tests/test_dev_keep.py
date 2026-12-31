@@ -223,3 +223,32 @@ def test_a_disk_taken_out_while_watching_goes_back_to_the_default(hips, tmp_path
         return with_disk, without
 
     assert asyncio.run(session()) == (40, 5)
+
+
+def test_a_registry_the_code_no_longer_names_is_cleared(hips, tmp_path):
+    path = _project(tmp_path, "registry_gone_app", QUEUE_PROJECT, "gone")
+    _dev_once(path)
+    _only(hips)["registry"] = "cra_earlier"
+
+    _dev_once(path)
+
+    assert _only(hips)["registry"] is None
+    patches = hips.calls_to("PATCH", f"{ENDPOINTS}/{_only(hips)['id']}")
+    assert [p.body for p in patches if "registry" in p.body] == [{"registry": None}]
+
+
+def test_a_named_registry_is_sent_and_kept(hips, tmp_path):
+    hips.registries.append({"id": "cra_1", "name": "my-ghcr"})
+    source = QUEUE_PROJECT.replace(
+        "BLACKWELL_96)", 'BLACKWELL_96, registry_auth="my-ghcr")'
+    )
+    path = _project(tmp_path, "registry_named_app", source, "named")
+
+    _dev_once(path)
+    _dev_once(path)
+
+    (created,) = hips.calls_to("POST", ENDPOINTS)
+    assert created.body["registry"] == "cra_1"
+    assert _only(hips)["registry"] == "cra_1"
+    patches = hips.calls_to("PATCH", f"{ENDPOINTS}/{_only(hips)['id']}")
+    assert not [p for p in patches if "registry" in p.body]
