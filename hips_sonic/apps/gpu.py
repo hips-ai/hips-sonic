@@ -348,7 +348,7 @@ def _device_pool(value: str) -> Optional[str]:
 
 # HIPS takes at most 128 GPU groups per endpoint
 MAX_GPU_GROUPS = 128
-# how HIPS picks among an endpoint's GPU groups; with none set it is "listed"
+# how HIPS picks among an endpoint's GPU groups; its own default is "listed"
 GPU_PRIORITIES = ("listed", "fastest", "cheapest")
 
 
@@ -363,9 +363,10 @@ def gpu_ids_value(
     """the gpuIds string for an endpoint payload: HIPS GPU group ids.
 
     "any gpu" (no selection, or the ANY sentinel) is every group the live
-    catalog shows a Certified machine holding, sorted by name. device names
-    map to their group, since HIPS selects by group; group ids and other
-    strings pass through for HIPS to accept or refuse with its reason.
+    catalog shows a Certified machine holding, sorted by name and picked
+    cheapest first unless gpu_priority says otherwise. device names map to
+    their group, since HIPS selects by group; group ids and other strings
+    pass through for HIPS to accept or refuse with its reason.
 
     supplying pool_members keeps serialization offline; omitted
     membership is fetched synchronously.

@@ -62,7 +62,40 @@ def test_any_gpu_sends_every_group_in_the_catalog(five_groups, tmp_path):
     _deploy(five_groups, tmp_path, ("any", None))
 
     assert _created(five_groups)["gpu"]["pools"] == FIVE_GROUPS
+
+
+@pytest.mark.parametrize("gpu", [None, "any", ["ADA_24", "any"]])
+def test_any_gpu_is_created_cheapest_first(five_groups, tmp_path, gpu):
+    _deploy(five_groups, tmp_path, (gpu, None))
+
+    assert _created(five_groups)["gpu"]["priority"] == "cheapest"
+
+
+def test_an_update_to_any_gpu_asks_for_the_cheapest_first(five_groups, tmp_path):
+    held = _deploy(
+        five_groups, tmp_path, ("ADA_24", None), ("any", None), ("any", None)
+    )
+
+    assert [gpu["priority"] for gpu in _gpu_patches(five_groups)] == ["cheapest"]
+    assert [gpu["priority"] for gpu in held] == ["listed", "cheapest", "cheapest"]
+
+
+def test_a_priority_set_for_any_gpu_wins(five_groups, tmp_path):
+    held = _deploy(
+        five_groups, tmp_path, ("any", "fastest"), ("any", "fastest"), ("any", None)
+    )
+
+    assert _created(five_groups)["gpu"]["priority"] == "fastest"
+    assert [gpu["priority"] for gpu in _gpu_patches(five_groups)] == ["cheapest"]
+    assert [gpu["priority"] for gpu in held] == ["fastest", "fastest", "cheapest"]
+
+
+def test_named_groups_without_a_priority_stay_listed(five_groups, tmp_path):
+    held = _deploy(five_groups, tmp_path, ("ADA_24", None), ("HOPPER_141", None))
+
     assert "priority" not in _created(five_groups)["gpu"]
+    assert [gpu["priority"] for gpu in _gpu_patches(five_groups)] == ["listed"]
+    assert [gpu["priority"] for gpu in held] == ["listed", "listed"]
 
 
 def test_named_groups_are_sent_in_the_order_given(five_groups, tmp_path):

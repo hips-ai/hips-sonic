@@ -115,7 +115,7 @@ class App:
         gpu resources default to min_cuda_version="12.8", including custom
         images. set an explicit version to select a different host cuda floor.
         gpu_priority= is how HIPS picks among the gpu= groups: "listed" (the
-        default), "fastest" or "cheapest".
+        default; "cheapest" for any gpu), "fastest" or "cheapest".
         cpu= is refused: HIPS runs every serverless worker on a GPU.
         """
         if cpu is not None:
@@ -193,7 +193,7 @@ class App:
         gpu resources default to min_cuda_version="12.8", including custom
         images. set an explicit version to select a different host cuda floor.
         gpu_priority= is how HIPS picks among the gpu= groups: "listed" (the
-        default), "fastest" or "cheapest".
+        default; "cheapest" for any gpu), "fastest" or "cheapest".
 
         decorate a class with route markers for the native experience, or
         a zero-argument function returning an asgi app to serve an

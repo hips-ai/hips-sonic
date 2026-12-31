@@ -203,12 +203,16 @@ def _endpoint_input(
         payload["template"]["ports"] = "80/http"
     if spec.datacenter:
         payload["locations"] = ",".join(spec.datacenter)
-    from .gpu import gpu_ids_value
+    from .gpu import gpu_ids_value, needs_gpu_catalog
 
     payload["gpuIds"] = gpu_ids_value(spec.gpu, pool_members=pool_members)
     payload["gpuCount"] = spec.gpu_count
-    if spec.gpu_priority:
-        payload["gpuPriority"] = spec.gpu_priority
+    # who names no gpu is not given the dearest one first
+    priority = spec.gpu_priority
+    if not priority and needs_gpu_catalog(spec.gpu):
+        priority = "cheapest"
+    if priority:
+        payload["gpuPriority"] = priority
     payload["minCudaVersion"] = spec.effective_min_cuda_version
     return payload
 
