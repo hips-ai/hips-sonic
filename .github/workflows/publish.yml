@@ -2,6 +2,8 @@ name: Publish to PyPI
 
 # A tag publishes one package: hips-serverless-v<version> or hips-sonic-v<version>.
 # A run by hand tests and builds one package and publishes nothing.
+# Each package publishes from its own environment: PyPI takes one pending
+# publisher per environment.
 on:
   push:
     tags:
@@ -20,7 +22,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest-l
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,9 +66,9 @@ jobs:
   publish:
     if: github.ref_type == 'tag'
     needs: build
-    runs-on: ubuntu-latest-l
+    runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: pypi
+    environment: ${{ startsWith(github.ref_name, 'hips-sonic-v') && 'pypi-sonic' || 'pypi' }}
     permissions:
       id-token: write
     steps:

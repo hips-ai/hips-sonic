@@ -6,10 +6,8 @@ Python 3.11 to 3.14. No dependencies.
 
 ## Install
 
-Not on PyPI yet. Install it from this repository:
-
 ```sh
-pip install "hips-serverless @ https://github.com/hips-ai/hips-sonic/archive/main.tar.gz#subdirectory=packages/hips-serverless"
+pip install hips-serverless
 ```
 
 ## Use
@@ -28,7 +26,7 @@ hips_serverless.start(handler)
 
 ```dockerfile
 FROM python:3.12-slim
-RUN pip install --no-cache-dir "hips-serverless @ https://github.com/hips-ai/hips-sonic/archive/main.tar.gz#subdirectory=packages/hips-serverless"
+RUN pip install --no-cache-dir hips-serverless
 COPY handler.py /app/handler.py
 CMD ["python", "-u", "/app/handler.py"]
 ```
