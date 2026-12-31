@@ -62,7 +62,8 @@ def handler(job):
 hips_serverless.progress(job, "step 1 of 2")
 ```
 
-**Several jobs at once.** A number, or a function that says how many.
+**Several jobs at once.** A number, or a function with no arguments that says
+how many; it is asked again while the worker runs.
 
 ```python
 hips_serverless.start(handler, concurrency=4)

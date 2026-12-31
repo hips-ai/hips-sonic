@@ -192,6 +192,13 @@ def test_the_number_of_jobs_at_once_is_asked_again(server, work):
     release.set()
 
 
+def test_a_concurrency_function_that_wants_arguments_is_refused(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["handler.py"])
+
+    with pytest.raises(TypeError, match="takes no arguments"):
+        hips_serverless.start(lambda job: None, concurrency=lambda running: 4)
+
+
 @pytest.mark.parametrize("per_job", [False, True])
 def test_a_fresh_worker_is_asked_for_with_the_answer(server, work, per_job):
     def handler(job):

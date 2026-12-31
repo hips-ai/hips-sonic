@@ -10,6 +10,7 @@ Example::
     hips_serverless.start(handler)
 """
 
+import inspect
 import os
 import sys
 from collections.abc import Callable
@@ -45,6 +46,8 @@ def start(
     """
     if not callable(handler):
         raise TypeError("the handler must be a function")
+    if callable(concurrency):
+        _check_no_arguments(concurrency)
     options = _local.parse_args(sys.argv[1:])
     if options.test_input is not None:
         sys.exit(_local.test_input(handler, options.test_input, aggregate_stream))
@@ -73,3 +76,13 @@ def start(
         agent=f"hips-serverless/{__version__}",
     )
     _worker.run_until_signalled(worker)
+
+
+def _check_no_arguments(concurrency: Callable[[], int]) -> None:
+    """Refuse at start a function that would fail every time it is asked."""
+    try:
+        inspect.signature(concurrency).bind()
+    except TypeError:
+        raise TypeError("the concurrency function takes no arguments") from None
+    except ValueError:
+        pass  # a function whose arguments Python cannot read
