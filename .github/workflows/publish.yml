@@ -1,11 +1,19 @@
 name: Publish to PyPI
 
 # A tag publishes one package: hips-serverless-v<version> or hips-sonic-v<version>.
+# A run by hand tests and builds one package and publishes nothing.
 on:
   push:
     tags:
       - "hips-serverless-v*"
       - "hips-sonic-v*"
+  workflow_dispatch:
+    inputs:
+      package:
+        description: The package to test and build
+        type: choice
+        options: [hips-serverless, hips-sonic]
+        default: hips-serverless
 
 permissions:
   contents: read
@@ -21,25 +29,32 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - name: Test and build the tagged package
+      - name: Test and build the package
+        env:
+          PACKAGE: ${{ inputs.package }}
         run: |
-          case "$GITHUB_REF_NAME" in
-            hips-serverless-v*)
+          case "${PACKAGE:-$GITHUB_REF_NAME}" in
+            hips-serverless*)
               package=hips_serverless
               directory=packages/hips-serverless
               version=${GITHUB_REF_NAME#hips-serverless-v}
               ;;
-            hips-sonic-v*)
+            hips-sonic*)
               package=hips_sonic
               directory=.
               version=${GITHUB_REF_NAME#hips-sonic-v}
               ;;
+            *)
+              echo "No package is named $GITHUB_REF_NAME."; exit 1
+              ;;
           esac
-          python -m pip install build==1.6.1 "./$directory[test]"
+          python -m pip install build==1.6.1 "./${directory}[test]"
           (cd "$directory" && python -m pytest -q)
           python -m build --outdir dist "$directory"
-          test -f "dist/$package-$version.tar.gz" ||
-            { echo "The tag says $version and the package does not."; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test -f "dist/$package-$version.tar.gz" ||
+              { echo "The tag says $version and the package does not."; exit 1; }
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -47,6 +62,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest-l
     timeout-minutes: 10
