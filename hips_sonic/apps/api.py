@@ -7,6 +7,7 @@ cannot carry is refused with the fields it named; nothing falls back to
 another protocol.
 """
 
+import logging
 from typing import Any, Dict, List, Optional, Set
 
 from ..api.ctl_commands import _path_segment, _split_values
@@ -14,6 +15,8 @@ from ..api.rest import run_rest_paginated_request_async, run_rest_request_async
 from ..error import AuthenticationError, QueryError
 from ..user_agent import APPS_USER_AGENT
 from .errors import ENDPOINT_TEMPLATE_REFUSED, NotOffered
+
+log = logging.getLogger(__name__)
 
 _REST_ENDPOINT_FIELDS = {
     "id",
@@ -155,19 +158,68 @@ def _rest_endpoint_input(endpoint: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         )
         if gql in endpoint
     }
-    # queue request-count scaling ignores idle timeout upstream and rest rejects it.
-    if (
-        not endpoint.get("id")
-        and endpoint.get("type", "QB") == "QB"
-        and scaler == "REQUEST_COUNT"
-    ):
-        workers.pop("idleTimeout", None)
     if workers:
         body["workers"] = workers
     if scaler is not None:
         key = "queueDelay" if scaler == "QUEUE_DELAY" else "requestCount"
         body["scaling"] = {"type": scaler, key: endpoint["scalerValue"]}
     return body
+
+
+# HIPS merges the keys sent inside these settings groups and replaces the others
+_MERGED_GROUPS = ("gpu", "workers", "scaling")
+# the timeout a null stands for
+_DEFAULT_TIMEOUT_MS = 600_000
+
+
+def _differs(current: Dict[str, Any], group: str, value: Any) -> bool:
+    """whether sending a settings group would change the endpoint."""
+    held = current.get(group)
+    if group in _MERGED_GROUPS:
+        return any((held or {}).get(key) != item for key, item in value.items())
+    if group == "timeout" and value is None:
+        value = _DEFAULT_TIMEOUT_MS
+    if group == "dataCenterIds":
+        held = held or []
+    return held != value
+
+
+def _raises_workers(current: Dict[str, Any], workers: Dict[str, Any]) -> bool:
+    def top(value: Any) -> float:
+        return float("inf") if value == "unlimited" else value or 0
+
+    held = current.get("workers") or {}
+    return any(
+        key in workers and top(workers[key]) > top(held.get(key))
+        for key in ("min", "max")
+    )
+
+
+def _patch_steps(current: Dict[str, Any], body: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """the changed settings groups, one per PATCH, in a safe order.
+
+    workers are lowered before anything else and raised after everything
+    else, so none starts on settings still being written.
+    """
+    changed = {k: v for k, v in body.items() if _differs(current, k, v)}
+    workers = changed.pop("workers", None)
+    centers = changed.pop("dataCenterIds", None)
+    steps = [{group: value} for group, value in changed.items()]
+    steps.sort(key=lambda step: "templateId" not in step)
+    if centers is not None:
+        # HIPS checks data centers against the GPU pools and volumes held,
+        # so the old list is cleared before either of those changes
+        clear = bool(current.get("dataCenterIds")) and bool(
+            changed.keys() & {"gpu", "networkVolumes"}
+        )
+        if clear:
+            steps.insert(0, {"dataCenterIds": []})
+        if centers or not clear:
+            steps.append({"dataCenterIds": centers})
+    if workers is not None:
+        at = len(steps) if _raises_workers(current, workers) else 0
+        steps.insert(at, {"workers": workers})
+    return steps
 
 
 class AppsApiClient:
@@ -182,39 +234,13 @@ class AppsApiClient:
         return await live_pool_members_async(self._api_key)
 
     async def save_endpoint(self, endpoint_input: Dict[str, Any]) -> Dict[str, Any]:
-        """save via rest; settings rest cannot carry are refused by name."""
+        """save via rest; settings rest cannot carry are refused by name.
+
+        a new endpoint is one POST. an existing one gets a PATCH for each
+        settings group that differs, since HIPS takes one group per PATCH.
+        """
         body = _rest_endpoint_input(endpoint_input)
         endpoint_id = endpoint_input.get("id")
-        if body is not None and endpoint_id:
-            current = await run_rest_request_async(
-                "GET",
-                f"/v2/serverless/{_path_segment(endpoint_id)}",
-                user_agent=APPS_USER_AGENT,
-                api_key=self._api_key,
-            )
-            if not current:
-                raise QueryError(
-                    f"endpoint '{endpoint_id}' returned an empty response",
-                    f"GET /v2/serverless/{_path_segment(endpoint_id)}",
-                )
-            requested_type = endpoint_input.get("type")
-            expected = (
-                ("LOAD_BALANCER" if requested_type == "LB" else "QUEUE")
-                if requested_type is not None
-                else current.get("type")
-            )
-            # rest updates cannot change the routing type.
-            if current.get("type") != expected:
-                raise NotOffered(
-                    "changing an endpoint between queue and load-balanced",
-                    "delete the endpoint and start the session again",
-                )
-            if (
-                current.get("type") == "QUEUE"
-                and body.get("scaling", current.get("scaling", {})).get("type")
-                == "REQUEST_COUNT"
-            ):
-                body.get("workers", {}).pop("idleTimeout", None)
         if body is None:
             fields = _unsupported_fields(endpoint_input)
             named = ", ".join(fields) if fields else "its scaler or routing settings"
@@ -222,16 +248,53 @@ class AppsApiClient:
                 f"saving endpoint '{endpoint_input.get('name') or endpoint_id}'",
                 f"{ENDPOINT_TEMPLATE_REFUSED} ({named})",
             )
-        path = "/v2/serverless"
-        if endpoint_id:
-            path += f"/{_path_segment(endpoint_id)}"
+        if not endpoint_id:
+            return await self._write_endpoint("POST", "/v2/serverless", body)
+
+        path = f"/v2/serverless/{_path_segment(endpoint_id)}"
+        current = await self.get_endpoint(endpoint_id)
+        if not current:
+            raise QueryError(
+                f"endpoint '{endpoint_id}' returned an empty response", f"GET {path}"
+            )
+        requested_type = endpoint_input.get("type")
+        # rest updates cannot change the routing type.
+        if requested_type is not None and current.get("type") != (
+            "LOAD_BALANCER" if requested_type == "LB" else "QUEUE"
+        ):
+            raise NotOffered(
+                "changing an endpoint between queue and load-balanced",
+                "delete the endpoint and start the session again",
+            )
+        saved = current
+        written = []
+        for step in _patch_steps(current, body):
+            try:
+                saved = await self._write_endpoint("PATCH", path, step)
+            except BaseException:
+                # no workers stay up on half of a new configuration
+                if "workers" not in step and any("workers" not in s for s in written):
+                    await self._stop_workers(path)
+                raise
+            written.append(step)
+        return saved
+
+    async def _write_endpoint(
+        self, method: str, path: str, body: Dict[str, Any]
+    ) -> Dict[str, Any]:
         return await run_rest_request_async(
-            "PATCH" if endpoint_id else "POST",
+            method,
             path,
             user_agent=APPS_USER_AGENT,
             api_key=self._api_key,
             json=body,
         )
+
+    async def _stop_workers(self, path: str) -> None:
+        try:
+            await self._write_endpoint("PATCH", path, {"workers": {"min": 0, "max": 0}})
+        except Exception as exc:  # noqa: BLE001 - the first failure is raised
+            log.warning("could not stop the workers at %s: %s", path, exc)
 
     async def get_endpoint(self, endpoint_id: str) -> Dict[str, Any]:
         return await run_rest_request_async(

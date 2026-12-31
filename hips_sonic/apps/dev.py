@@ -96,6 +96,8 @@ def _lb_url(endpoint: Dict) -> Optional[str]:
 # template env var bumped on refresh; env is a version-triggering template
 # property, so changing it recreates all workers server-side
 GENERATION_ENV = "RUNPOD_DEV_GENERATION"
+# sent with every update: clears what an earlier spec set and this one lacks
+_CLEARED = {"locations": "", "flashBootType": "OFF"}
 
 
 def _endpoint_type(payload: Dict) -> str:
@@ -326,13 +328,7 @@ class DevSession:
                     # spec instead of creating a duplicate
                     self._emit("adopted", spec.name, found["id"])
                     result = await self.api.save_endpoint(
-                        {
-                            # clear what an earlier spec set and this one lacks
-                            "locations": "",
-                            "flashBootType": "OFF",
-                            **payload,
-                            "id": found["id"],
-                        }
+                        {**_CLEARED, **payload, "id": found["id"]}
                     )
                     endpoint_id = result["id"]
                     log.info("adopted dev endpoint %s (%s)", name, endpoint_id)
@@ -443,7 +439,7 @@ class DevSession:
 
             if existing_id:
                 payload["id"] = existing_id
-                result = await self.api.save_endpoint(payload)
+                result = await self.api.save_endpoint({**_CLEARED, **payload})
             else:
                 result = await self._create_tracked(name, handle.spec.name, payload)
             endpoint_id = result["id"]

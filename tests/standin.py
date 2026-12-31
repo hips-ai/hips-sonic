@@ -420,6 +420,9 @@ class HipsStandIn:
             errors.append(
                 f"workers.{key}: That parameter is not a serverless deployment setting."
             )
+        low, high = workers.get("min"), workers.get("max")
+        if isinstance(low, int) and isinstance(high, int) and low > high:
+            errors.append("workers.min: workers.min is at most workers.max.")
         idle = workers.get("idleTimeout")
         if idle is not None and not 1 <= idle <= 3600:
             errors.append("workers.idleTimeout: workers.idleTimeout is from 1 to 3600.")
@@ -498,13 +501,15 @@ class HipsStandIn:
             "name": body.get("name"),
             "type": body.get("type", "QUEUE"),
             "image": body.get("image"),
+            "registry": body.get("registry"),
+            "args": body.get("args", ""),
             "env": body.get("env") or {},
             "ports": body.get("ports") or [],
             "disk": body.get("disk", 5),
             "workerType": "GPU",
             "gpu": body.get("gpu") or {},
             "workers": {"min": 0, "max": 3, **(body.get("workers") or {})},
-            "timeout": body.get("timeout", 600000),
+            "timeout": body.get("timeout") or 600000,
             "scaling": body.get("scaling") or {"type": "QUEUE_DELAY", "queueDelay": 4},
             "flashboot": body.get("flashboot", "FLASHBOOT"),
             "networkVolumes": body.get("networkVolumes") or [],
@@ -559,13 +564,28 @@ class HipsStandIn:
             return _problem(
                 400, "Bad Request", "The patch is an object.", "invalid_deployment"
             )
+        # HIPS takes one settings group per PATCH
+        if len(body) != 1:
+            return _problem(
+                400,
+                "Bad Request",
+                "The deployment's settings are not valid.",
+                "invalid_deployment",
+                [
+                    "body: Send exactly one settings group per PATCH; env replaces the whole map."
+                ],
+            )
         merged = dict(endpoint)
         for key, value in body.items():
-            if key in ("gpu", "workers", "scaling") and isinstance(value, dict):
+            if key in ("gpu", "workers", "scaling", "egress") and isinstance(
+                value, dict
+            ):
                 merged[key] = {**(endpoint.get(key) or {}), **value}
             else:
                 merged[key] = value
-        snapshot = {k: v for k, v in merged.items() if k in SETTINGS}
+        if merged.get("timeout") is None:
+            merged["timeout"] = 600000
+        snapshot = {k: v for k, v in merged.items() if k in SETTINGS | body.keys()}
         errors, code = self._check(snapshot)
         if errors:
             return _problem(
@@ -592,6 +612,29 @@ class HipsStandIn:
                 "Bad Request",
                 "That is not a field of a network volume.",
                 "invalid_volume",
+            )
+        name = str(body.get("name") or "").strip()
+        size = body.get("size")
+        if not 1 <= len(name) <= 64 or not name.isprintable():
+            return _problem(
+                400,
+                "Bad Request",
+                "name is 1 to 64 characters.",
+                "invalid_volume",
+            )
+        if type(size) is not int or not 1 <= size <= 4096:
+            return _problem(
+                400,
+                "Bad Request",
+                "size is from 1 to 4096 GB.",
+                "invalid_volume",
+            )
+        if body.get("type") not in (None, "STANDARD"):
+            return _problem(
+                400,
+                "Bad Request",
+                "HIPS offers the STANDARD type.",
+                "volume_type_not_offered",
             )
         if body.get("dataCenter") != "eu":
             return _problem(
