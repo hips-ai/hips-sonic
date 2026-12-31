@@ -1,9 +1,10 @@
-"""dev session: ephemeral live endpoints for `hips-sonic dev`.
+"""dev session: the live endpoints of `hips-sonic dev`.
 
 lifecycle: get-or-create endpoints named dev-{app}-{resource} on HIPS's
-GPU runtime images (adopting leftovers from a killed session), run the
-local entrypoint, and delete every session endpoint on exit. the api is
-the only source of truth; nothing is persisted locally.
+GPU runtime images, run the local entrypoint, and leave each endpoint with
+no workers on exit (deleted with `remove`), so the next run reuses it and
+its copied image. the api is the only source of truth; nothing is persisted
+locally.
 
 a dev worker holds no key of the developer's: its template carries the
 session's markers and the resource's own env, nothing else.
@@ -12,6 +13,7 @@ session's markers and the resource's own env, nothing else.
 import asyncio
 import logging
 import os as _os
+import threading
 from typing import Dict, List, Optional, Set, Union
 
 from .api import AppsApiClient
@@ -21,7 +23,7 @@ from .gpu import needs_gpu_catalog
 from .handles import ApiHandle, FunctionHandle
 from .shim import runtime_launcher
 from .spec import ResourceKind, ResourceSpec
-from .targets import LiveTarget
+from .targets import LiveTarget, QueueClient, _headers
 from .utils.events import emit
 from .utils.names import dev_endpoint_name
 
@@ -94,6 +96,27 @@ def _lb_url(endpoint: Dict) -> Optional[str]:
 # template env var bumped on refresh; env is a version-triggering template
 # property, so changing it recreates all workers server-side
 GENERATION_ENV = "RUNPOD_DEV_GENERATION"
+
+
+def _endpoint_type(payload: Dict) -> str:
+    return "LOAD_BALANCER" if payload.get("type") == "LB" else "QUEUE"
+
+
+def _must_replace(image: Optional[str], kind: str, payload: Dict) -> bool:
+    """whether an endpoint cannot take this config: another image (which is
+    copied anew) or a change between queue and load-balanced."""
+    if image and image != payload["template"]["imageName"]:
+        return True
+    return kind != _endpoint_type(payload)
+
+
+async def release_endpoint(api: AppsApiClient, endpoint_id: str) -> None:
+    """keep an endpoint with no workers: nothing runs and none are reserved."""
+    try:
+        await QueueClient(endpoint_id, _headers).purge()
+    except Exception as exc:  # noqa: BLE001 - scaling down matters more
+        log.debug("no queue to purge on %s: %s", endpoint_id, exc)
+    await api.save_endpoint({"id": endpoint_id, "workersMin": 0, "workersMax": 0})
 
 
 def _endpoint_input(
@@ -172,11 +195,15 @@ class DevSession:
 
     lifecycle: adopt-or-create by name on start, reconcile on refresh
     (config updates + a generation bump that recreates workers so every
-    request after a code change runs fully fresh), delete on stop.
+    request after a code change runs fully fresh), keep with no workers on
+    stop, or delete with `remove`.
 
     `events`, when provided, receives lifecycle callbacks:
     provisioning(name, kind, hardware), adopted(name, id),
-    ready(name, id), refreshed(name, generation), deleted(name).
+    replacing(name), ready(name, id), deleted(name), kept(name).
+
+    `guard`, when provided, releases the endpoints if this process dies
+    without stopping (see hips_sonic.apps.guard).
     """
 
     def __init__(
@@ -184,11 +211,18 @@ class DevSession:
         apps: List[App],
         api: Optional[AppsApiClient] = None,
         events: Optional[object] = None,
+        *,
+        remove: bool = False,
+        guard: Optional[object] = None,
     ):
         self.apps = apps
         self.api = api or AppsApiClient()
         self.generation = 1
         self.events = events
+        self.remove = remove
+        self.guard = guard
+        # set once the session is stopping: waits for a first start end
+        self.stopping = threading.Event()
         # endpoint name -> id for everything this session owns
         self._endpoints: Dict[str, str] = {}
         self._resource_names: Dict[str, str] = {}
@@ -248,6 +282,11 @@ class DevSession:
             # task targets read the sink off the app at resolve time
             app._dev_events = self.events
         existing = {e["name"]: e for e in await self.api.list_my_endpoints()}
+        if self.guard is not None:
+            # named before any create or update, so a crash releases them
+            for app in self.apps:
+                for handle in self._provisionable(app):
+                    self.guard.watch(dev_endpoint_name(app.name, handle.spec.name))
 
         for app in self.apps:
             for handle in self._provisionable(app):
@@ -267,12 +306,34 @@ class DevSession:
                 await self._attach_volumes(payload, spec, app)
 
                 hardware = ",".join(spec.gpu or ["any"])
+                if found and (
+                    _must_replace(
+                        found.get("image"),
+                        found.get("type") or _endpoint_type(payload),
+                        payload,
+                    )
+                    # a failed copy stays failed; a new endpoint copies again
+                    or (found.get("imageStatus") or {}).get("state") == "failed"
+                ):
+                    self._emit("replacing", spec.name)
+                    await self.api.delete_endpoint(found["id"])
+                    del self._endpoints[name]
+                    del self._resource_names[name]
+                    found = None
+                restored = bool(found) and (found.get("workers") or {}).get("max") == 0
                 if found:
-                    # adopt: reconcile the leftover endpoint to the
-                    # current spec instead of creating a duplicate
+                    # adopt: reconcile the kept endpoint to the current
+                    # spec instead of creating a duplicate
                     self._emit("adopted", spec.name, found["id"])
-                    payload["id"] = found["id"]
-                    result = await self.api.save_endpoint(payload)
+                    result = await self.api.save_endpoint(
+                        {
+                            # clear what an earlier spec set and this one lacks
+                            "locations": "",
+                            "flashBootType": "OFF",
+                            **payload,
+                            "id": found["id"],
+                        }
+                    )
                     endpoint_id = result["id"]
                     log.info("adopted dev endpoint %s (%s)", name, endpoint_id)
                 else:
@@ -291,6 +352,8 @@ class DevSession:
                     events=self.events,
                     api=self.api,
                     lb_url=_lb_url(result),
+                    stopping=self.stopping,
+                    restored=restored,
                 )
 
         self._emit("session_started")
@@ -357,9 +420,26 @@ class DevSession:
             )
             await self._attach_volumes(payload, handle.spec, app)
 
+            if self.guard is not None:
+                self.guard.watch(name)
             existing_id = self._endpoints.get(name)
             comparable = _comparable(payload)
             previous = self._payloads.get(name)
+
+            if (
+                existing_id
+                and previous
+                and _must_replace(
+                    previous["template"]["imageName"],
+                    _endpoint_type(previous),
+                    payload,
+                )
+            ):
+                self._emit("replacing", handle.spec.name)
+                await self.api.delete_endpoint(existing_id)
+                del self._endpoints[name]
+                del self._resource_names[name]
+                existing_id = None
 
             if existing_id:
                 payload["id"] = existing_id
@@ -377,6 +457,7 @@ class DevSession:
                 events=self.events,
                 api=self.api,
                 lb_url=_lb_url(result),
+                stopping=self.stopping,
             )
 
             spec = handle.spec
@@ -400,7 +481,7 @@ class DevSession:
 
     async def _create_tracked(self, name: str, resource: str, payload: Dict) -> Dict:
         """create an endpoint, recording it even if the session is
-        canceled mid-request, so teardown deletes it."""
+        canceled mid-request, so teardown releases it."""
         create = asyncio.ensure_future(self.api.save_endpoint(payload))
         try:
             return await asyncio.shield(create)
@@ -420,13 +501,26 @@ class DevSession:
         self._endpoints[name] = result["id"]
         self._resource_names[name] = resource
 
+    async def _let_go(self, name: str, endpoint_id: str) -> bool:
+        """keep an endpoint with no workers, or delete it. true when deleted."""
+        if not self.remove:
+            try:
+                await release_endpoint(self.api, endpoint_id)
+                return False
+            except Exception as exc:  # noqa: BLE001 - never leave workers
+                log.warning("could not keep %s, deleting it: %s", name, exc)
+        await self.api.delete_endpoint(endpoint_id)
+        return True
+
     async def stop(self, events: Optional[object] = None) -> None:
-        """delete every endpoint this session owns.
+        """release every endpoint this session owns: kept with no workers,
+        or deleted with `remove`.
 
         events, when given, overrides the session sink for teardown
         rendering: cleanup_started(total), deleting(name), deleted(name),
-        delete_failed(name).
+        kept(name), delete_failed(name).
         """
+        self.stopping.set()
         sink = events if events is not None else self.events
 
         pending = list(self._endpoints.items())
@@ -436,7 +530,7 @@ class DevSession:
             resource = self._resource_names[name]
             emit(sink, "deleting", resource)
             try:
-                await self.api.delete_endpoint(endpoint_id)
+                deleted = await self._let_go(name, endpoint_id)
             except Exception as exc:
                 failures.append(f"{resource} ({endpoint_id}): {exc}")
                 emit(sink, "delete_failed", resource)
@@ -445,13 +539,15 @@ class DevSession:
                 del self._endpoints[name]
                 del self._resource_names[name]
                 self._payloads.pop(name, None)
-                emit(sink, "deleted", resource)
-                log.info("deleted dev endpoint %s (%s)", name, endpoint_id)
+                emit(sink, "deleted" if deleted else "kept", resource)
+                log.info("released dev endpoint %s (%s)", name, endpoint_id)
         for app in self.apps:
             app._dev_targets.clear()
             app._dev_events = None
         if failures:
             raise AppError("dev cleanup incomplete: " + "; ".join(failures))
+        if self.guard is not None:
+            self.guard.done()
 
     async def __aenter__(self) -> "DevSession":
         try:

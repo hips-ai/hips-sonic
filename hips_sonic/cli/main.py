@@ -125,14 +125,16 @@ def deploy(args):
 @click.option(
     "--once",
     is_flag=True,
-    help="Provision, run an optional entry hook, tear down, and exit.",
+    help="Run the entry hook once, then exit.",
 )
-def dev(target, once, entrypoint_selector):
+@click.option("--rm", "remove", is_flag=True, help="Delete the endpoints on exit.")
+def dev(target, once, entrypoint_selector, remove):
     """Start an interactive dev session for TARGET (default: cwd).
 
-    Starts a temporary endpoint for each queue and API resource on
-    HIPS's GPUs, runs an optional @hips_sonic.local_entrypoint, watches
-    the project for file changes, and deletes the endpoints on exit.
+    Starts an endpoint for each queue and API resource on HIPS's GPUs,
+    runs an optional @hips_sonic.local_entrypoint and watches the project
+    for file changes. On exit the endpoints are kept with 0 workers, so the
+    next run skips the image copy; --rm deletes them.
     """
     import logging
 
@@ -146,6 +148,7 @@ def dev(target, once, entrypoint_selector):
         run_entrypoint,
         select_entrypoint,
     )
+    from hips_sonic.apps.guard import Guard
     from hips_sonic.apps.utils.names import dev_endpoint_name
     from hips_sonic.apps.watch import FileWatcher
     from hips_sonic.cli import console as ui
@@ -231,7 +234,7 @@ def dev(target, once, entrypoint_selector):
     # once teardown starts, signals leave it to finish
     tearing_down = False
 
-    async def _run_entrypoint_cancellable(fn) -> None:
+    async def _run_entrypoint_cancellable(fn, stopping) -> None:
         """run user code without blocking the event loop.
 
         cancellation waits for the entrypoint to finish so its remote
@@ -274,6 +277,8 @@ def dev(target, once, entrypoint_selector):
         try:
             return await asyncio.shield(done)
         except asyncio.CancelledError:
+            # a call still waiting on an image copy ends at once
+            stopping.set()
             await _settle_after_stop(done)
             raise
 
@@ -295,9 +300,9 @@ def dev(target, once, entrypoint_selector):
         ignored at startup, and shells start background jobs with sigint
         ignored; sigterm has no handler at all. without these a stopped
         session would leave its endpoints running. the first signal
-        cancels the session (teardown deletes the endpoints), the second
+        cancels the session (teardown releases the endpoints), the second
         stops waiting for a running entrypoint. signals during teardown
-        are ignored so every endpoint still gets deleted.
+        are ignored so every endpoint still gets released.
         """
         loop = asyncio.get_running_loop()
         task = asyncio.current_task()
@@ -306,7 +311,7 @@ def dev(target, once, entrypoint_selector):
         def _on_signal() -> None:
             nonlocal stopping
             if tearing_down:
-                # cancelling teardown would skip the remaining deletes
+                # cancelling teardown would skip the remaining endpoints
                 return
             if stopping:
                 force_stop.set()
@@ -325,7 +330,9 @@ def dev(target, once, entrypoint_selector):
     async def _session() -> int:
         nonlocal apps, entrypoint, tearing_down
         ui.set_name_width(_all_resource_names(apps))
-        session = DevSession(apps, events=ui.DevEvents())
+        session = DevSession(
+            apps, events=ui.DevEvents(), remove=remove, guard=Guard()
+        )
         watcher = FileWatcher([project.source_root])
 
         ui.dev_banner([a.name for a in apps], str(project.target.name))
@@ -338,7 +345,9 @@ def dev(target, once, entrypoint_selector):
                     ui.entrypoint_header(getattr(entrypoint, "__name__", ""))
                     with ui.Timer() as t:
                         try:
-                            await _run_entrypoint_cancellable(entrypoint)
+                            await _run_entrypoint_cancellable(
+                                entrypoint, session.stopping
+                            )
                             ui.entrypoint_success(t.so_far)
                         except asyncio.CancelledError:
                             raise
@@ -584,8 +593,7 @@ def secret_delete(name, yes):
 def undeploy(app_name, env_name, yes):
     """Delete an app's endpoints.
 
-    In this version an app runs in dev sessions only, so this deletes the
-    dev endpoints a stopped session left behind.
+    This includes the ones `dev` keeps between runs.
     """
     from hips_sonic.apps.manage import undeploy_app
     from hips_sonic.cli import console as ui

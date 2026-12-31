@@ -10,6 +10,14 @@ from .standin import KEY, HipsStandIn, install
 
 
 @pytest.fixture(autouse=True)
+def no_watcher(monkeypatch):
+    """no test starts the real watcher process of `hips-sonic dev`."""
+    from hips_sonic.apps import guard
+
+    monkeypatch.setattr(guard, "_spawn", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def clean_env(monkeypatch, tmp_path):
     """no host overrides, no stored credentials, the stand-in key."""
     for name in (

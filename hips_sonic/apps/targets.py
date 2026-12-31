@@ -10,6 +10,7 @@ import asyncio
 import inspect
 import json
 import math
+import threading
 from abc import ABC, abstractmethod
 from typing import Any, AsyncIterator, Callable, Dict, Optional
 
@@ -23,6 +24,7 @@ from .errors import (
     JobNotFound,
     RemoteExecutionError,
 )
+from .first_start import FirstStart, Patience, ride_out
 from .invoker import close_iterator
 from .protocol import FORMAT_JSON, FunctionRequest
 from .serialization import require_json_value
@@ -374,17 +376,16 @@ async def _wait_terminal(
     *,
     app_name: str = "",
     resource_name: str = "",
+    patience: Optional[Patience] = None,
 ) -> Dict[str, Any]:
     """poll /status until the job reaches a terminal state.
 
     on_status receives every payload, including admission and completion,
     so observers can attach to the assigned worker.
     """
-    import time
-
     if on_status is not None:
         on_status(data)
-    deadline = time.monotonic() + timeout
+    patience = patience or Patience(None, timeout)
     interval = 0.5
     # observed polls (dev sessions) stay tight so the worker id
     # surfaces fast enough for log streams to attach in realtime
@@ -396,9 +397,10 @@ async def _wait_terminal(
                 "non-terminal job response is missing a job id "
                 f"(status: {data.get('status', 'UNKNOWN')})"
             )
-        if time.monotonic() >= deadline:
+        await patience.observe(data.get("status"))
+        if patience.expired():
             raise TimeoutError(
-                f"job {job_id} did not complete within {timeout}s "
+                f"job {job_id} did not complete within {patience.seconds}s "
                 f"(last status: {data.get('status', 'UNKNOWN')})"
             )
         await asyncio.sleep(interval)
@@ -432,12 +434,14 @@ class QueueClient:
         app_name: str = "",
         resource_name: str = "",
         lb_url: Optional[str] = None,
+        first_start: Optional[FirstStart] = None,
     ):
         self.endpoint_id = endpoint_id
         self._headers = headers
         self._app_name = app_name
         self._resource_name = resource_name
         self.lb_url = lb_url
+        self.first_start = first_start
 
     @property
     def base_url(self) -> str:
@@ -462,10 +466,24 @@ class QueueClient:
             job_id=_job_id_from_path(path),
         )
 
+    async def _submit(
+        self, path: str, payload: Dict[str, Any], timeout: float
+    ) -> Dict[str, Any]:
+        def send():
+            return self._call("POST", path, payload, timeout)
+
+        if self.first_start is None:
+            return await send()
+        return await self.first_start.retry_paused(send)
+
     async def run(
         self, payload: Dict[str, Any], *, timeout: float = DEFAULT_TIMEOUT_SECONDS
     ) -> Dict[str, Any]:
-        return await self._call("POST", "run", payload, timeout)
+        return await self._submit("run", payload, timeout)
+
+    async def purge(self) -> Dict[str, Any]:
+        """drop every job still waiting in the queue."""
+        return await self._call("POST", "purge-queue")
 
     async def invoke(
         self,
@@ -474,8 +492,6 @@ class QueueClient:
         timeout: float,
         on_status: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> Dict[str, Any]:
-        import time
-
         policy = payload.get("policy")
         execution_timeout = (
             policy.get("executionTimeout") if isinstance(policy, dict) else None
@@ -494,16 +510,14 @@ class QueueClient:
             raise ValueError(
                 "execution_timeout is too large for the client timeout"
             ) from None
-        start = time.monotonic()
+        patience = Patience(self.first_start, timeout)
         # leave transport headroom for the server to return a pollable job id.
         wait_ms = int(min(90.0, max(1.0, timeout - 1.0)) * 1000)
         if on_status is not None:
             wait_ms = 1000
-        data = await self._call("POST", f"runsync?wait={wait_ms}", payload, timeout)
+        data = await self._submit(f"runsync?wait={wait_ms}", payload, timeout)
         return await self.wait(
-            data,
-            timeout=max(0.0, timeout - (time.monotonic() - start)),
-            on_status=on_status,
+            data, timeout=timeout, on_status=on_status, patience=patience
         )
 
     async def status(self, job_id: str) -> Dict[str, Any]:
@@ -521,15 +535,15 @@ class QueueClient:
         the route long-polls (wait=) and drains buffered chunks, so each
         call returns quickly with whatever is available.
         """
-        import time
-
-        deadline = time.monotonic() + timeout
+        patience = Patience(self.first_start, timeout)
         while True:
-            if time.monotonic() >= deadline:
+            if patience.expired():
                 raise TimeoutError(
-                    f"job {job_id} stream did not complete within {timeout}s"
+                    f"job {job_id} stream did not complete within "
+                    f"{patience.seconds}s"
                 )
             data = await self._call("GET", f"stream/{job_id}")
+            await patience.observe(data.get("status"))
             if data.get("status") == "FAILED" or data.get("error"):
                 unwrap_job_output(data)
             for chunk in data.get("stream") or []:
@@ -546,6 +560,7 @@ class QueueClient:
         *,
         timeout: float,
         on_status: Optional[Callable[[Dict[str, Any]], None]] = None,
+        patience: Optional[Patience] = None,
     ) -> Dict[str, Any]:
         return await _wait_terminal(
             self.base_url,
@@ -555,6 +570,7 @@ class QueueClient:
             on_status,
             app_name=self._app_name,
             resource_name=self._resource_name,
+            patience=patience or Patience(self.first_start, timeout),
         )
 
     async def http(
@@ -602,14 +618,29 @@ class LiveTarget(InvocationTarget):
         events: Optional[object] = None,
         api=None,
         lb_url: Optional[str] = None,
+        stopping: Optional[threading.Event] = None,
+        restored: bool = False,
     ):
         self.endpoint_id = endpoint_id
         self.resource_name = resource_name
         self.events = events
         self.api = api
         self.lb_url = lb_url
+        self.first_start = None
+        if api is not None:
+            self.first_start = FirstStart(
+                api,
+                endpoint_id,
+                note=lambda line: emit(events, "task_status", resource_name, line),
+                stopping=stopping,
+                restored=restored,
+            )
         self._client = QueueClient(
-            endpoint_id, _headers, resource_name=resource_name, lb_url=lb_url
+            endpoint_id,
+            _headers,
+            resource_name=resource_name,
+            lb_url=lb_url,
+            first_start=self.first_start,
         )
         self._source_target: Optional[Any] = None
         self._source_resource: str = ""
@@ -796,8 +827,12 @@ class LiveTarget(InvocationTarget):
         start = time.monotonic()
         try:
             require_json_value(body, "api request body must be JSON-serializable")
-            await self._sync_source(timeout)
-            result = await self._client.http(method, path, body, timeout=timeout)
+
+            async def send():
+                await self._sync_source(timeout)
+                return await self._client.http(method, path, body, timeout=timeout)
+
+            result = await ride_out(self.first_start, send, timeout)
         except Exception:
             emit(
                 self.events,

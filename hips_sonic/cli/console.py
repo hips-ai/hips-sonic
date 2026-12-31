@@ -402,7 +402,10 @@ class DevEvents:
         self._row(name, f"provisioning {kind} on {hardware}")
 
     def adopted(self, name: str, endpoint_id: str) -> None:
-        self._row(name, "adopting")
+        self._row(name, "reusing")
+
+    def replacing(self, name: str) -> None:
+        self._row(name, "replacing")
 
     def ready(self, name: str, endpoint_id: str) -> None:
         if self._progress is not None and name in self._tasks:
@@ -478,13 +481,14 @@ class DevEvents:
 
 
 class CleanupEvents:
-    """session teardown sink: one spinner line with delete progress."""
+    """teardown sink: one spinner line with the endpoints kept or deleted."""
 
     def __init__(self) -> None:
         self._progress: Optional[Progress] = None
         self._task: Optional[TaskID] = None
         self._total = 0
         self._done = 0
+        self._kept = 0
 
     def cleanup_started(self, total: int) -> None:
         self._total = total
@@ -506,6 +510,10 @@ class CleanupEvents:
                 self._task, detail=f"{name} ({self._done}/{self._total})"
             )
 
+    def kept(self, name: str) -> None:
+        self._kept += 1
+        self.deleted(name)
+
     def deleted(self, name: str) -> None:
         self._done += 1
         if self._progress is not None and self._task is not None:
@@ -523,10 +531,12 @@ class CleanupEvents:
 
     def close(self) -> None:
         if self._progress is not None and self._task is not None:
+            gone = self._done - self._kept
+            parts = [f"{self._kept} kept with 0 workers"] if self._kept else []
+            if gone or not parts:
+                parts.append(f"{gone} deleted")
             self._progress.update(
-                self._task,
-                completed=self._total,
-                detail=f"{self._done} deleted",
+                self._task, completed=self._total, detail=", ".join(parts)
             )
             self._progress.stop()
             self._progress = None

@@ -167,6 +167,11 @@ def _public(job: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in job.items() if not k.startswith("_")}
 
 
+def worker_range(endpoint: Dict[str, Any]) -> Tuple[int, int]:
+    """(min, max): max 0 reserves no worker of the workspace's limit."""
+    return endpoint["workers"]["min"], endpoint["workers"]["max"]
+
+
 def _ids() -> Tuple[str, str]:
     """a deployment's public id and the label of its load-balanced host."""
     b32 = base64.b32encode(uuid.uuid4().bytes).decode().lower().rstrip("=")
@@ -188,6 +193,15 @@ class HipsStandIn:
     # a runsync's wait runs out before its job ends: the job is answered
     # IN_QUEUE and ends at its first status read
     hold_jobs: bool = False
+    # how many reads of a new deployment still answer that its image is being
+    # copied; no worker takes a call until then
+    copy_reads: int = 0
+    # what that copy ends as: "ready" or "failed"
+    copy_end: str = "ready"
+    # a worker takes each job and never finishes it
+    hang: bool = False
+    # submits still refused as paused after workers were restored
+    stale_paused: int = 0
     synced: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     # set by a run that must go on past an answer HIPS gives differently:
     # (call) -> (status, payload) or None, recorded as the call's override
@@ -261,7 +275,7 @@ class HipsStandIn:
                 return (
                     200,
                     {
-                        "endpoints": list(self.endpoints.values()),
+                        "endpoints": [_public(e) for e in self.endpoints.values()],
                         "pagination": {"nextCursor": None, "hasNextPage": False},
                     },
                     APPLICATION_JSON,
@@ -294,7 +308,8 @@ class HipsStandIn:
                         APPLICATION_JSON,
                     )
             elif m == "GET":
-                return 200, endpoint, APPLICATION_JSON
+                self._copy_step(endpoint)
+                return 200, _public(endpoint), APPLICATION_JSON
             elif m == "PATCH":
                 return self._patch(endpoint, call.body)
             elif m == "DELETE":
@@ -490,7 +505,7 @@ class HipsStandIn:
             "gpu": body.get("gpu") or {},
             "workers": {"min": 0, "max": 3, **(body.get("workers") or {})},
             "timeout": body.get("timeout", 600000),
-            "scaling": body.get("scaling"),
+            "scaling": body.get("scaling") or {"type": "QUEUE_DELAY", "queueDelay": 4},
             "flashboot": body.get("flashboot", "FLASHBOOT"),
             "networkVolumes": body.get("networkVolumes") or [],
             "dataCenterIds": body.get("dataCenterIds") or [],
@@ -505,9 +520,39 @@ class HipsStandIn:
                 "queue": f"{QUEUE_BASE}/{endpoint_id}/",
             },
         }
+        if self.copy_reads:
+            endpoint["imageStatus"] = {
+                "state": "preparing",
+                "message": "Preparing the image",
+            }
+            endpoint["_copy_reads"] = self.copy_reads
         self.endpoints[endpoint_id] = endpoint
         self.lb_hosts[f"{label}.hips.run"] = endpoint_id
-        return 200, endpoint, APPLICATION_JSON
+        return 200, _public(endpoint), APPLICATION_JSON
+
+    def _copy_step(self, endpoint: Dict[str, Any]) -> None:
+        if not endpoint.get("_copy_reads"):
+            return
+        endpoint["_copy_reads"] -= 1
+        if endpoint["_copy_reads"]:
+            return
+        if self.copy_end == "failed":
+            endpoint["imageStatus"] = {
+                "state": "failed",
+                "message": "HIPS could not copy the image",
+            }
+        else:
+            del endpoint["imageStatus"]
+
+    def _taken(self, job: Dict[str, Any]) -> None:
+        """a worker takes a waiting job, once one can start."""
+        endpoint = self.endpoints[job["_endpoint"]]
+        if "_done" not in job or "imageStatus" in endpoint:
+            return
+        if self.hang:
+            job["status"] = "IN_PROGRESS"
+        else:
+            job.update(job.pop("_done"))
 
     def _patch(self, endpoint: Dict[str, Any], body: Any):
         if not isinstance(body, dict):
@@ -533,7 +578,7 @@ class HipsStandIn:
         merged["version"] = endpoint["version"] + 1
         endpoint.clear()
         endpoint.update(merged)
-        return 200, endpoint, APPLICATION_JSON
+        return 200, _public(endpoint), APPLICATION_JSON
 
     def _create_volume(self, body: Any):
         if not isinstance(body, dict) or set(body) - {
@@ -598,7 +643,8 @@ class HipsStandIn:
 
     def _queue(self, call: Call):
         match = re.fullmatch(
-            r"/v2/([^/]+)/(run|runsync|status|stream|cancel)(?:/([^/]+))?", call.path
+            r"/v2/([^/]+)/(run|runsync|status|stream|cancel|purge-queue)(?:/([^/]+))?",
+            call.path,
         )
         if not match:
             return _problem(404, "Not Found", "resource not found")
@@ -606,6 +652,16 @@ class HipsStandIn:
         if endpoint is None:
             return _problem(404, "Not Found", "No deployment has that id.")
         verb = match[2]
+        if verb == "purge-queue":
+            waiting = [
+                job_id
+                for job_id, job in self.jobs.items()
+                if job["_endpoint"] == match[1] and job["status"] == "IN_QUEUE"
+            ]
+            for job_id in waiting:
+                del self.jobs[job_id]
+            answer = {"removed": len(waiting), "status": "completed"}
+            return 200, answer, APPLICATION_JSON
         if verb in ("run", "runsync"):
             if call.method != "POST":
                 return _problem(405, "Method Not Allowed", "method not allowed")
@@ -615,6 +671,15 @@ class HipsStandIn:
                     return _problem(
                         400, "Bad Request", "wait is outside 1000 to 570000 ms"
                     )
+            if endpoint["workers"]["max"] == 0 or self.stale_paused:
+                self.stale_paused = max(0, self.stale_paused - 1)
+                return _problem(
+                    409,
+                    "Conflict",
+                    "The endpoint is paused: it is stopped or its maximum "
+                    "workers is 0, so no job was queued.",
+                    "ENDPOINT_PAUSED",
+                )
             job_id = str(uuid.uuid4())
             job = {
                 "delayTime": 1,
@@ -625,11 +690,10 @@ class HipsStandIn:
                 "retries": 0,
                 "status": "IN_QUEUE",
             }
-            done = self._work((call.body or {}).get("input"))
+            job["_endpoint"] = match[1]
+            job["_done"] = self._work((call.body or {}).get("input"))
             if verb == "runsync" and not self.hold_jobs:
-                job.update(done)
-            else:
-                job["_done"] = done
+                self._taken(job)
             self.jobs[job_id] = job
             if verb == "run":
                 return 200, {"id": job_id, "status": "IN_QUEUE"}, APPLICATION_JSON
@@ -637,8 +701,7 @@ class HipsStandIn:
         job = self.jobs.get(match[3] or "")
         if job is None:
             return _problem(404, "Not Found", "No job has that id.")
-        if "_done" in job:
-            job.update(job.pop("_done"))
+        self._taken(job)
         return 200, _public(job), APPLICATION_JSON
 
     def _work(self, request: Any) -> Dict[str, Any]:
@@ -670,6 +733,9 @@ class HipsStandIn:
     # ---------------------------------------------- load-balanced host
 
     def _load_balanced(self, endpoint_id: str, call: Call):
+        endpoint = self.endpoints[endpoint_id]
+        if "imageStatus" in endpoint or endpoint["workers"]["max"] == 0:
+            return 400, {"error": "no workers available"}, APPLICATION_JSON
         if call.path == "/_runpod/sync" and call.method == "POST":
             self.synced[endpoint_id] = call.body
             return 200, {"ok": True}, APPLICATION_JSON

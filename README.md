@@ -56,9 +56,15 @@ def main():
 hips-sonic dev main.py --once
 ```
 
-`hips-sonic dev` starts a temporary endpoint for each resource, runs your
-entry point, and deletes the endpoints when it exits. Without `--once` it
-watches your files and runs again on every change.
+`hips-sonic dev` starts an endpoint for each resource and runs your entry
+point. Without `--once` it watches your files and runs again on every change.
+
+The first start of a new image takes a few minutes while HIPS copies it. On
+exit the endpoints are kept with 0 workers, so the next run skips the copy.
+
+- `--rm` deletes them on exit.
+- `hips-sonic undeploy --app NAME` deletes kept ones. Do this after pushing
+  a new image under the same tag.
 
 An `@app.api` class serves HTTP routes on its own URL:
 

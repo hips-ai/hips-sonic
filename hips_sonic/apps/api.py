@@ -233,6 +233,14 @@ class AppsApiClient:
             json=body,
         )
 
+    async def get_endpoint(self, endpoint_id: str) -> Dict[str, Any]:
+        return await run_rest_request_async(
+            "GET",
+            f"/v2/serverless/{_path_segment(endpoint_id)}",
+            user_agent=APPS_USER_AGENT,
+            api_key=self._api_key,
+        )
+
     async def delete_endpoint(self, endpoint_id: str) -> bool:
         await run_rest_request_async(
             "DELETE",

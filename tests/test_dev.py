@@ -8,7 +8,7 @@ from click.testing import CliRunner
 from hips_sonic.apps.utils.names import dev_endpoint_name
 from hips_sonic.cli.main import cli
 
-from .standin import API_BASE, API_HOST, KEY, QUEUE_BASE, QUEUE_HOST
+from .standin import API_BASE, API_HOST, KEY, QUEUE_BASE, QUEUE_HOST, worker_range
 
 QUEUE_PROJECT = """
 import hips_sonic
@@ -85,9 +85,10 @@ def test_dev_once_creates_the_endpoint_on_hips_and_runs_the_job(hips, tmp_path):
     assert runs[0].answer["status"] == "COMPLETED"
     assert runs[0].answer["output"] == [{"success": True, "json_result": 49}]
 
-    # the session deletes what it made
-    assert hips.calls_to("DELETE", f"{API_BASE}/v2/serverless/{endpoint_id}")
-    assert hips.endpoints == {}
+    # the session keeps what it made, with no workers and no waiting jobs
+    assert not hips.calls_to("DELETE", API_BASE)
+    assert worker_range(hips.endpoints[endpoint_id]) == (0, 0)
+    assert hips.calls_to("POST", f"{QUEUE_BASE}/{endpoint_id}/purge-queue")
 
     # HIPS's hosts only, REST only, HIPS's headers on every call
     assert {c.host for c in hips.calls} == {API_HOST, QUEUE_HOST}

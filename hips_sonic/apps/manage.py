@@ -1,10 +1,10 @@
 """undeploy: delete an app's endpoints.
 
 this version runs apps in dev sessions only, so an app's endpoints are its
-dev endpoints, named dev-{app}-{resource}-{digest}. a session deletes its
-own on exit; undeploy removes what a killed session left behind. the api
-is the source of truth: the endpoints are found by name in the
-workspace's list, nothing is tracked locally.
+dev endpoints, named dev-{app}-{resource}-{digest}. a session keeps its
+own with no workers; undeploy deletes them. the api is the source of truth:
+the endpoints are found by name in the workspace's list, nothing is tracked
+locally.
 """
 
 import hashlib
