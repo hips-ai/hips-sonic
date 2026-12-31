@@ -98,6 +98,18 @@ def _lb_url(endpoint: Dict) -> Optional[str]:
 GENERATION_ENV = "RUNPOD_DEV_GENERATION"
 # sent with every update: clears what an earlier spec set and this one lacks
 _CLEARED = {"locations": "", "flashBootType": "OFF"}
+# the container disk HIPS gives an endpoint created with none
+DEFAULT_DISK_GB = 5
+
+
+def _update_input(payload: Dict) -> Dict:
+    """the payload as an update of an endpoint an earlier spec saved.
+
+    only what the body holds is changed, so what this spec leaves unset is
+    sent as its default.
+    """
+    template = {"containerDiskInGb": DEFAULT_DISK_GB, **payload["template"]}
+    return {**_CLEARED, **payload, "template": template}
 
 
 def _endpoint_type(payload: Dict) -> str:
@@ -147,7 +159,6 @@ def _endpoint_input(
         "executionTimeoutMs": spec.execution_timeout_ms,
         "template": {
             "imageName": _image_for(spec),
-            "containerDiskInGb": spec.container_disk_gb or 30,
             "dockerArgs": "",
             "env": [
                 {"key": GENERATION_ENV, "value": str(generation)},
@@ -170,6 +181,9 @@ def _endpoint_input(
         },
     }
 
+    # with none set HIPS gives a new endpoint its default
+    if spec.container_disk_gb:
+        payload["template"]["containerDiskInGb"] = spec.container_disk_gb
     if spec.flashboot:
         payload["flashBootType"] = "FLASHBOOT"
 
@@ -328,7 +342,7 @@ class DevSession:
                     # spec instead of creating a duplicate
                     self._emit("adopted", spec.name, found["id"])
                     result = await self.api.save_endpoint(
-                        {**_CLEARED, **payload, "id": found["id"]}
+                        {**_update_input(payload), "id": found["id"]}
                     )
                     endpoint_id = result["id"]
                     log.info("adopted dev endpoint %s (%s)", name, endpoint_id)
@@ -439,7 +453,7 @@ class DevSession:
 
             if existing_id:
                 payload["id"] = existing_id
-                result = await self.api.save_endpoint({**_CLEARED, **payload})
+                result = await self.api.save_endpoint(_update_input(payload))
             else:
                 result = await self._create_tracked(name, handle.spec.name, payload)
             endpoint_id = result["id"]

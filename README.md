@@ -62,6 +62,9 @@ point. Without `--once` it watches your files and runs again on every change.
 The first start of a new image takes a few minutes while HIPS copies it. On
 exit the endpoints are kept with 0 workers, so the next run skips the copy.
 
+The container disk is held in memory today: 5 GB unless you set
+`container_disk_gb`.
+
 - `--rm` deletes them on exit.
 - `hips-sonic undeploy --app NAME` deletes kept ones. Do this after pushing
   a new image under the same tag.

@@ -166,3 +166,60 @@ def test_a_changed_image_replaces_the_endpoint_while_watching(hips, tmp_path):
     assert second["image"] == "registry.example.com/after:2"
     assert second["name"] == dev_endpoint_name("watch", "square")
     assert worker_range(second) == NONE
+
+
+def test_no_disk_is_sent_unless_one_is_set(hips, tmp_path):
+    path = _project(tmp_path, "disk_unset_app", QUEUE_PROJECT, "unset")
+
+    _dev_once(path)
+
+    (created,) = hips.calls_to("POST", ENDPOINTS)
+    assert "disk" not in created.body
+
+
+def test_a_set_disk_is_sent_and_kept(hips, tmp_path):
+    source = QUEUE_PROJECT.replace(
+        "BLACKWELL_96)", "BLACKWELL_96, container_disk_gb=12)"
+    )
+    path = _project(tmp_path, "disk_set_app", source, "set")
+
+    _dev_once(path)
+    _dev_once(path)
+
+    (created,) = hips.calls_to("POST", ENDPOINTS)
+    assert created.body["disk"] == 12
+    assert _only(hips)["disk"] == 12
+    patches = hips.calls_to("PATCH", f"{ENDPOINTS}/{_only(hips)['id']}")
+    assert not [p for p in patches if "disk" in p.body]
+
+
+def test_a_kept_endpoint_gets_the_default_disk_back(hips, tmp_path):
+    path = _project(tmp_path, "disk_kept_app", QUEUE_PROJECT, "kept")
+    _dev_once(path)
+    _only(hips)["disk"] = 30
+
+    _dev_once(path)
+
+    assert _only(hips)["disk"] == 5
+    patches = hips.calls_to("PATCH", f"{ENDPOINTS}/{_only(hips)['id']}")
+    assert [p.body for p in patches if "disk" in p.body] == [{"disk": 5}]
+
+
+def test_a_disk_taken_out_while_watching_goes_back_to_the_default(hips, tmp_path):
+    path = _project(tmp_path, "disk_watch_app", QUEUE_PROJECT, "watched")
+    apps = discover_apps(path, strict=True)
+    (handle,) = apps[0].resources.values()
+
+    async def session():
+        dev = DevSession(apps, api=AppsApiClient())
+        await dev.start()
+        handle.spec.container_disk_gb = 40
+        await dev.refresh(apps)
+        with_disk = _only(hips)["disk"]
+        handle.spec.container_disk_gb = None
+        await dev.refresh(apps)
+        without = _only(hips)["disk"]
+        await dev.stop()
+        return with_disk, without
+
+    assert asyncio.run(session()) == (40, 5)

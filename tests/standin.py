@@ -459,9 +459,10 @@ class HipsStandIn:
             errors.append(
                 "flashboot: flashboot is OFF, FLASHBOOT or PRIORITY_FLASHBOOT."
             )
-        disk = body.get("disk")
-        if disk is not None and not 1 <= disk <= 200:
-            errors.append("disk: disk is from 1 to 200 GB.")
+        # absent is the default; null is refused like any other non-number
+        disk = body.get("disk", 5)
+        if not isinstance(disk, int) or not 1 <= disk <= 200:
+            errors.append("disk: disk is a whole number from 1 to 200.")
         for name in body.get("env") or {}:
             if not ENV_NAME.match(name):
                 errors.append(
