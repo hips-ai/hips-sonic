@@ -47,6 +47,7 @@ SETTINGS = {
     "scaling",
     "flashboot",
     "networkVolumes",
+    "volumeMountPath",
     "dataCenterIds",
     "cachedModel",
     "pool",
@@ -85,6 +86,10 @@ INJECTED_ENV = {
     "RUNPOD_WEBHOOK_POST_OUTPUT",
     "RUNPOD_WEBHOOK_POST_STREAM",
 }
+# the mount path a read shows for a deployment that named none
+UNNAMED_MOUNT_PATH = "/workspace"
+# some of the folders a mount path is never in
+SYSTEM_FOLDERS = ("etc", "proc", "sys", "dev", "tmp", "usr")
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 CUDA = re.compile(r"^1[123]\.[0-9]$")
 PORT = re.compile(r"^([0-9]{1,5})/http$")
@@ -397,6 +402,11 @@ class HipsStandIn:
             host = image.split("/", 1)[0] if "/" in image else ""
             if "." in host and (host.endswith("hips.com") or host.endswith("hips.run")):
                 errors.append("image: HIPS's own hosts are not image registries.")
+        path = body.get("volumeMountPath")
+        if path is not None and path.split("/")[1] in SYSTEM_FOLDERS:
+            errors.append(
+                f"volumeMountPath: {path} is a system folder. Choose another path."
+            )
         gpu = body.get("gpu") or {}
         for key in set(gpu) - GPU_SETTINGS:
             errors.append(
@@ -523,6 +533,9 @@ class HipsStandIn:
             "dataCenterIds": body.get("dataCenterIds") or [],
             "pool": "certified",
             "mounts": {"network": body.get("networkVolumes") or []},
+            "volumeMountPath": body.get("volumeMountPath") or UNNAMED_MOUNT_PATH,
+            # kept on the record only: a read says the path itself
+            "_mount_path_named": bool(body.get("volumeMountPath")),
             "state": "active",
             "version": 1,
             "stopped": False,
@@ -592,6 +605,9 @@ class HipsStandIn:
                 merged[key] = value
         if merged.get("timeout") is None:
             merged["timeout"] = 600000
+        if "volumeMountPath" in body:
+            merged["_mount_path_named"] = bool(body["volumeMountPath"])
+            merged["volumeMountPath"] = body["volumeMountPath"] or UNNAMED_MOUNT_PATH
         snapshot = {k: v for k, v in merged.items() if k in SETTINGS | body.keys()}
         errors, code = self._check(snapshot)
         if errors:

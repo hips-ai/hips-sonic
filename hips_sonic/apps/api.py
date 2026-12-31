@@ -7,6 +7,7 @@ cannot carry is refused with the fields it named; nothing falls back to
 another protocol.
 """
 
+import json
 import logging
 from typing import Any, Dict, List, Optional, Set
 
@@ -15,6 +16,7 @@ from ..api.rest import run_rest_paginated_request_async, run_rest_request_async
 from ..error import AuthenticationError, QueryError
 from ..user_agent import APPS_USER_AGENT
 from .errors import ENDPOINT_TEMPLATE_REFUSED, NotOffered
+from .volume import named_mount_path
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +40,7 @@ _REST_ENDPOINT_FIELDS = {
     "minCudaVersion",
     "allowedCudaVersions",
     "networkVolumeIds",
+    "volumeMountPath",
 }
 _REST_TEMPLATE_FIELDS = {
     "imageName",
@@ -80,6 +83,7 @@ def _rest_endpoint_input(endpoint: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "minCudaVersion",
         "allowedCudaVersions",
         "networkVolumeIds",
+        "volumeMountPath",
     }
     template_fields = {
         "imageName": "image",
@@ -128,6 +132,10 @@ def _rest_endpoint_input(endpoint: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if any(set(volume) != {"networkVolumeId"} for volume in volumes):
             return None
         body["networkVolumes"] = [volume["networkVolumeId"] for volume in volumes]
+    # a new endpoint names a path of its own only; an update may also clear one
+    mount_path = endpoint.get("volumeMountPath")
+    if mount_path or ("volumeMountPath" in endpoint and endpoint.get("id")):
+        body["volumeMountPath"] = mount_path
     if not endpoint.get("id"):
         body["type"] = "LOAD_BALANCER" if endpoint.get("type") == "LB" else "QUEUE"
     if "locations" in endpoint:
@@ -170,10 +178,27 @@ def _rest_endpoint_input(endpoint: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 _MERGED_GROUPS = ("gpu", "workers", "scaling")
 # the timeout a null stands for
 _DEFAULT_TIMEOUT_MS = 600_000
+# the mount path a read shows for an endpoint that named none
+_UNNAMED_MOUNT_PATH = "/workspace"
+
+
+def _moves_mount_path(current: Dict[str, Any], path: Optional[str]) -> bool:
+    """whether the volume mount path has to be written; None clears it."""
+    held = current.get("volumeMountPath")
+    if held != _UNNAMED_MOUNT_PATH or path not in (None, _UNNAMED_MOUNT_PATH):
+        return held != path
+    # a named /workspace reads like none, so ask the RUNPOD_MOUNTS stored with it
+    try:
+        stored = json.loads((current.get("env") or {}).get("RUNPOD_MOUNTS") or "[]")
+        return named_mount_path(stored) != path
+    except (ValueError, TypeError, KeyError):
+        return True
 
 
 def _differs(current: Dict[str, Any], group: str, value: Any) -> bool:
     """whether sending a settings group would change the endpoint."""
+    if group == "volumeMountPath":
+        return _moves_mount_path(current, value)
     held = current.get(group)
     if group in _MERGED_GROUPS:
         return any((held or {}).get(key) != item for key, item in value.items())
@@ -205,7 +230,8 @@ def _patch_steps(current: Dict[str, Any], body: Dict[str, Any]) -> List[Dict[str
     workers = changed.pop("workers", None)
     centers = changed.pop("dataCenterIds", None)
     steps = [{group: value} for group, value in changed.items()]
-    steps.sort(key=lambda step: "templateId" not in step)
+    # the path goes before env, whose RUNPOD_MOUNTS records what was named
+    steps.sort(key=lambda s: ("templateId" not in s, "volumeMountPath" not in s))
     if centers is not None:
         # HIPS checks data centers against the GPU pools and volumes held,
         # so the old list is cleared before either of those changes

@@ -17,7 +17,8 @@ from .utils.lookup import find_by_id_or_name
 log = logging.getLogger(__name__)
 
 DEFAULT_SIZE_GB = 50
-ENDPOINT_MOUNT_PATH = Path("/runpod-volume")
+# HIPS mounts an endpoint's volumes here with no path named
+ENDPOINT_MOUNT_PATH = PurePosixPath("/runpod-volume")
 
 
 class VolumeError(AppError):
@@ -99,7 +100,7 @@ class NetworkVolume(Volume):
 
 VOLUME_TRANSFER_LATER = (
     "moving files to and from a network volume arrives in a later version of "
-    "HIPS Sonic. A worker reads and writes the volume at /runpod-volume."
+    "HIPS Sonic. A worker reads and writes the volume at Volume.path."
 )
 
 
@@ -382,8 +383,16 @@ class VolumeResolver:
         return bindings
 
 
+def named_mount_path(bindings: List[Dict[str, Any]]) -> Optional[str]:
+    """the mount path an endpoint has to name, if it has one of its own."""
+    paths = (binding["path"] for binding in bindings)
+    return next((p for p in paths if p != str(ENDPOINT_MOUNT_PATH)), None)
+
+
 def validate_mounts(mounts: Mapping[str, Volume], kind: str, is_cpu: bool) -> None:
     """validate the mount capabilities of the target execution environment."""
+    if kind in ("queue", "api") and len(mounts) > 1:
+        raise VolumeError("an endpoint has one mount path: give mounts= a single path")
     paths = [PurePosixPath(path) for path in mounts]
     for index, path in enumerate(paths):
         if any(
@@ -401,9 +410,6 @@ def validate_mounts(mounts: Mapping[str, Volume], kind: str, is_cpu: bool) -> No
             for path in paths
         ):
             raise VolumeError("sandbox mounts must not overlap /etc/resolv.conf")
-    if kind in ("queue", "api") and mounts:
-        if len(mounts) != 1 or next(iter(mounts)) != str(ENDPOINT_MOUNT_PATH):
-            raise VolumeError("endpoints support one volume mounted at /runpod-volume")
     if is_cpu and any(isinstance(volume, GlobalVolume) for volume in mounts.values()):
         raise VolumeError("global volumes require gpu compute")
 
@@ -446,7 +452,7 @@ async def attach_pod_mounts(
 async def attach_endpoint_volumes(
     payload: Dict[str, Any], spec, resolver: VolumeResolver, app
 ) -> None:
-    """attach endpoint storage at the platform mount path."""
+    """attach endpoint storage at the resource's mount path."""
     validate_mounts(spec.mounts, spec.kind.value, spec.is_cpu)
     bindings = await resolver.resolve_mounts(
         spec.mounts, [handle.spec for handle in app.resources.values()]
@@ -460,4 +466,5 @@ async def attach_endpoint_volumes(
     for binding in bindings:
         if binding["kind"] == "network":
             payload["locations"] = binding["dataCenterId"]
+    payload["volumeMountPath"] = named_mount_path(bindings)
     _bind_worker_mounts(payload.setdefault("template", {}), bindings)

@@ -41,6 +41,10 @@ class QueryError(SonicError):
         self.status_code = status_code
         self.errors = errors or []
 
+    def __str__(self):
+        # HIPS says why in errors; its message may only say that it refused
+        return "\n".join([super().__str__(), *map(str, self.errors)])
+
 
 class RateLimitError(QueryError):
     """A REST quota exceeds the request's retry or wait budget."""
