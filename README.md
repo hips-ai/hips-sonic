@@ -87,6 +87,10 @@ class Inference:
 - `App`, `@app.queue`, `@app.api`, `.remote`, `.spawn`, `.stream` and
   `.local`, `@local_entrypoint`, `Secret`, `NetworkVolume`, the endpoint
   client and the GPU names.
+- `gpu=` takes up to 128 GPU groups, or `"any"`. `gpu_priority=` picks among
+  them: `"listed"`, `"fastest"` or `"cheapest"`.
+- `mounts=` puts an endpoint's `NetworkVolume` at a path of your own:
+  `mounts={"/data": NetworkVolume("models")}`.
 - `hips-sonic dev`, `login`, `undeploy`, `secret` and `update`.
 - Every worker runs on a GPU. `cpu=` is refused, and so is `@app.task`,
   which needs GPU pods. `hips-sonic deploy` and calls from one resource to

@@ -17,7 +17,7 @@ def construct_user_agent(integration: Optional[str] = None):
     """Constructs the User-Agent string.
 
     Example:
-        HIPS-Sonic/0.1.0 (Linux 6.8.0; x86_64) Language/Python 3.12.4
+        HIPS-Sonic/0.2.0 (Linux 6.8.0; x86_64) Language/Python 3.12.4
 
     explicit integrations precede the user's HIPS_UA_INTEGRATION tag.
     """
