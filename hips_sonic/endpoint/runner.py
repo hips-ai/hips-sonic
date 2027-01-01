@@ -10,9 +10,9 @@ from hips_sonic.user_agent import SOURCE_HEADER, SOURCE_VALUE, USER_AGENT
 from hips_sonic.endpoint.helpers import (
     API_KEY_NOT_SET_MSG,
     FINAL_STATES,
-    UNAUTHORIZED_MSG,
     is_completed,
     raise_for_job_state,
+    refusal,
 )
 
 
@@ -49,7 +49,14 @@ class EndpointClient:
             raise RuntimeError(API_KEY_NOT_SET_MSG)
 
         self.rp_session = requests.Session()
-        retries = Retry(total=5, backoff_factor=1, status_forcelist=[408, 429])
+        # The last answer comes back once the retries are spent, so that what
+        # it said is not lost.
+        retries = Retry(
+            total=5,
+            backoff_factor=1,
+            status_forcelist=[408, 429],
+            raise_on_status=False,
+        )
         adapter = HTTPAdapter(max_retries=retries)
         # Endpoint URLs are https in production; mount both schemes.
         self.rp_session.mount("http://", adapter)
@@ -80,18 +87,23 @@ class EndpointClient:
             The JSON response from the server.
 
         Raises:
-            RuntimeError: If the response returns a 401 Unauthorized status.
-            requests.HTTPError: If the response contains an unsuccessful status code.
+            EndpointUnauthorizedError: A 401; also a RuntimeError.
+            EndpointRequestError: Any other unsuccessful status code; also a
+                requests.HTTPError. Both carry what HIPS answered.
         """
         url = f"{self.endpoint_url_base}/{endpoint}"
         response = self.rp_session.request(
             method, url, headers=self.headers, json=data, timeout=timeout
         )
 
-        if response.status_code == 401:
-            raise RuntimeError(UNAUTHORIZED_MSG)
+        if response.status_code >= 400:
+            raise refusal(
+                response.status_code,
+                response.text,
+                response.headers,
+                response=response,
+            )
 
-        response.raise_for_status()
         return response.json()
 
     def post(self, endpoint: str, data: dict, timeout: int = 10):

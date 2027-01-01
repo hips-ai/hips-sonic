@@ -49,7 +49,8 @@ async def browser_login(
             except QueryError as exc:
                 if exc.status_code != 403:
                     raise
-                said = str(exc).rstrip(".")
+                # the sentence alone: a person typing a key needs no code
+                said = "\n".join([str(exc.message), *map(str, exc.errors)]).rstrip(".")
                 reason = f"{said}. {FULL_ACCESS_NEEDED}"
         if attempt < MAX_KEY_ATTEMPTS:
             on_rejected(reason)

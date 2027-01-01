@@ -2,6 +2,18 @@
 
 from typing import Optional
 
+import requests
+
+# The header HIPS names a request in.
+REQUEST_ID_HEADER = "x-hips-request-id"
+
+
+def named(code: Optional[str], request_id: Optional[str]) -> str:
+    """A refusal's code and request id, as the end of its line."""
+    parts = [("code", code), ("request id", request_id)]
+    details = ", ".join(f"{name}: {value}" for name, value in parts if value)
+    return f" ({details})" if details else ""
+
 
 class SonicError(Exception):
     """
@@ -27,6 +39,8 @@ class AuthenticationError(SonicError):
 class QueryError(SonicError):
     """
     Raised when an API request fails
+
+    ``code`` and ``request_id`` are None where the answer had none.
     """
 
     def __init__(
@@ -35,15 +49,20 @@ class QueryError(SonicError):
         query: Optional[str] = None,
         status_code: Optional[int] = None,
         errors: Optional[list[str]] = None,
+        code: Optional[str] = None,
+        request_id: Optional[str] = None,
     ):
         super().__init__(message)
         self.query = query
         self.status_code = status_code
         self.errors = errors or []
+        self.code = code
+        self.request_id = request_id
 
     def __str__(self):
         # HIPS says why in errors; its message may only say that it refused
-        return "\n".join([super().__str__(), *map(str, self.errors)])
+        line = super().__str__() + named(self.code, self.request_id)
+        return "\n".join([line, *map(str, self.errors)])
 
 
 class RateLimitError(QueryError):
@@ -55,9 +74,47 @@ class RateLimitError(QueryError):
         query: str,
         retry_after: float,
         errors: Optional[list[str]] = None,
+        code: Optional[str] = None,
+        request_id: Optional[str] = None,
     ):
-        super().__init__(message, query, status_code=429, errors=errors)
+        super().__init__(
+            message,
+            query,
+            status_code=429,
+            errors=errors,
+            code=code,
+            request_id=request_id,
+        )
         self.retry_after = retry_after
+
+
+class EndpointRequestError(requests.HTTPError):
+    """HIPS refused a request on the endpoint client.
+
+    ``str()`` gives the status, what HIPS answered, the code and the request
+    id on one line. ``status_code``, ``message``, ``code`` and ``request_id``
+    hold the same; each but the status is None where the answer had none.
+    """
+
+    def __init__(
+        self,
+        text: str,
+        *,
+        status_code: int,
+        message: Optional[str] = None,
+        code: Optional[str] = None,
+        request_id: Optional[str] = None,
+        response: Optional[requests.Response] = None,
+    ):
+        super().__init__(text, response=response)
+        self.status_code = status_code
+        self.message = message
+        self.code = code
+        self.request_id = request_id
+
+
+class EndpointUnauthorizedError(EndpointRequestError, RuntimeError):
+    """A 401. Also a RuntimeError, which this client raises for one."""
 
 
 class JobError(SonicError):

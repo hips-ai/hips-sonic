@@ -2,6 +2,7 @@
 
 import asyncio
 import json as json_module
+import re
 import time
 from concurrent.futures import Future
 from contextlib import nullcontext
@@ -55,12 +56,8 @@ def _raise_for_error(
     path: str,
     text: str = "",
     retry_after: Optional[float] = None,
+    headers: Optional[Mapping[str, str]] = None,
 ) -> None:
-    if status_code == HTTP_STATUS_UNAUTHORIZED:
-        raise error.AuthenticationError(
-            "Unauthorized request, please check your API key."
-        )
-
     if status_code < HTTP_STATUS_BAD_REQUEST:
         return
 
@@ -70,10 +67,22 @@ def _raise_for_error(
         payload = {}
     if not isinstance(payload, dict):
         payload = {}
-    message = payload.get("detail") or payload.get("title")
-    if not message and isinstance(payload.get("error"), dict):
-        # the gateway's own envelope: {"error": {"message", "code", ...}}
-        message = payload["error"].get("message")
+    # the gateway's own envelope: {"error": {"message", "code", ...}}
+    fields = payload.get("error")
+    if not isinstance(fields, dict):
+        fields = {}
+    title = payload.get("title")
+    message = payload.get("detail") or title or fields.get("message")
+    code = payload.get("code") or fields.get("code")
+    # a management problem document has HIPS's code as its title
+    if not code and re.fullmatch(r"[a-z][a-z0-9_]*", str(title or "")):
+        code = title
+    request_id = (headers or {}).get(error.REQUEST_ID_HEADER) or fields.get(
+        "request_id"
+    )
+    if status_code == HTTP_STATUS_UNAUTHORIZED:
+        advice = "Unauthorized request, please check your API key."
+        raise error.AuthenticationError(f"{advice} {message or ''}".rstrip())
     if not message:
         message = text or f"Request failed with status {status_code}"
 
@@ -83,6 +92,8 @@ def _raise_for_error(
             f"{method.upper()} {path}",
             retry_after=retry_after or 0.0,
             errors=payload.get("errors"),
+            code=code,
+            request_id=request_id,
         )
 
     raise error.QueryError(
@@ -90,6 +101,8 @@ def _raise_for_error(
         f"{method.upper()} {path}",
         status_code=status_code,
         errors=payload.get("errors"),
+        code=code,
+        request_id=request_id,
     )
 
 
@@ -150,6 +163,7 @@ def run_rest_request(
                             path,
                             response.text,
                             retry_after,
+                            response.headers,
                         )
                     if (
                         response.status_code == HTTP_STATUS_NO_CONTENT
@@ -219,13 +233,13 @@ async def run_rest_request_async(
                         if budget.can_retry(attempt, retry_after):
                             continue
                         if response.status >= HTTP_STATUS_BAD_REQUEST:
-                            text = (
-                                ""
-                                if response.status == HTTP_STATUS_UNAUTHORIZED
-                                else await response.text(errors="replace")
-                            )
                             _raise_for_error(
-                                response.status, method, path, text, retry_after
+                                response.status,
+                                method,
+                                path,
+                                await response.text(errors="replace"),
+                                retry_after,
+                                response.headers,
                             )
                         if (
                             response.status == HTTP_STATUS_NO_CONTENT

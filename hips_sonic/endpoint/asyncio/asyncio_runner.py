@@ -5,10 +5,22 @@
 import asyncio
 from typing import Any, Dict, Optional
 
-from aiohttp import ClientSession
+from aiohttp import ClientResponse, ClientSession
 
-from hips_sonic.endpoint.helpers import FINAL_STATES, is_completed, raise_for_job_state
+from hips_sonic.endpoint.helpers import (
+    FINAL_STATES,
+    is_completed,
+    raise_for_job_state,
+    refusal,
+)
 from hips_sonic.user_agent import SOURCE_HEADER, SOURCE_VALUE, USER_AGENT
+
+
+async def _read_json(response: ClientResponse) -> Any:
+    """The answer's JSON; a refused request raises with what HIPS answered."""
+    if response.status >= 400:
+        raise refusal(response.status, await response.text(), response.headers)
+    return await response.json()
 
 
 class Job:
@@ -49,8 +61,8 @@ class Job:
         status_url = (
             f"{self.endpoint_url_base}/{self.endpoint_id}/{source}/{self.job_id}"
         )
-        job_state = await self.session.get(status_url, headers=self.headers)
-        job_state = await job_state.json()
+        response = await self.session.get(status_url, headers=self.headers)
+        job_state = await _read_json(response)
 
         if is_completed(job_state["status"]):
             self.job_status = job_state["status"]
@@ -129,7 +141,7 @@ class Job:
         """
         cancel_url = f"{self.endpoint_url_base}/{self.endpoint_id}/cancel/{self.job_id}"
         async with self.session.post(cancel_url, headers=self.headers) as resp:
-            return await resp.json()
+            return await _read_json(resp)
 
 
 class Endpoint:
@@ -186,7 +198,7 @@ class Endpoint:
         async with self.session.post(
             self.endpoint_url, headers=self.headers, json=endpoint_input
         ) as resp:
-            json_resp = await resp.json()
+            json_resp = await _read_json(resp)
 
         # Create job with endpoint's headers
         job_headers = self.headers.copy()
@@ -203,7 +215,7 @@ class Endpoint:
         health_url = f"{self.endpoint_url_base}/{self.endpoint_id}/health"
 
         async with self.session.get(health_url, headers=self.headers) as resp:
-            return await resp.json()
+            return await _read_json(resp)
 
     async def purge_queue(self) -> dict:
         """
@@ -215,4 +227,4 @@ class Endpoint:
         purge_url = f"{self.endpoint_url_base}/{self.endpoint_id}/purge-queue"
 
         async with self.session.post(purge_url, headers=self.headers) as resp:
-            return await resp.json()
+            return await _read_json(resp)
